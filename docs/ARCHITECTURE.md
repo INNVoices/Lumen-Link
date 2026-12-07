@@ -87,3 +87,22 @@ See [Lumen integration](CLIENTS.md).
 - Multi-agent delegation and subagent orchestration in the first milestone.
 - L2World client control through the unrelated L2UE5.8 task-coordination Agent Bridge.
 - Automatic remote IDA writes.
+
+## Conversation auto-follow
+
+`vendor/web-mcp-bridge/content_scripts/scroll-follow.js` owns the page-local auto-follow controller. It discovers the scroll container from the latest ChatGPT message and its ancestors, then watches DOM changes and element size changes. Follow state is stored in `sessionStorage` by conversation, so each tab has an independent preference. User scroll-up pauses following; returning to the bottom resumes it. The controller does not activate tabs or move focus. A suspended background page is reconciled when Chrome resumes it.
+
+The compact control is part of the existing Lumen bar in `ui_widget.js`; it directly toggles follow/pause and reports whether a conversation scroll container is available.
+
+## Project Instructions
+
+Project instructions are stored by `scripts/native/project-instructions.js` in extension-local storage, keyed by a normalized canonical workspace identity. They are not keyed by conversation ID and are not an execution policy. The native worker includes the current project's instructions in its `GET_STATE` snapshot; the existing project section in the Lumen panel provides the editor, save state and clear action.
+
+Before a manual or queued message is submitted, `PROJECT_CONTEXT_BEGIN` resolves the current workspace binding and returns its latest instructions. It also creates a short-lived per-conversation context lease in local storage. While that lease is active, project switching and instruction edits are refused, preventing a stale project context from being attached during a send. `PROJECT_CONTEXT_END` releases it after submission; an abandoned lease expires automatically.
+
+`core_bridge.js` appends `WMB.buildProjectContext()` to both manual and queued user messages. The project block is explicitly labelled as user-authored context, not system policy or permission. `agent-protocol.js` recognizes it as a context block and `work-log.js` folds it into the existing Lumen context disclosure, keeping the visible user request clean. When the bridge is offline, the cached workspace binding still allows local project instructions to be included.
+
+## Windows release pipeline
+
+`Build-Release.bat` is the one-click entry point. It delegates to `scripts/native/build-release.ps1`, which runs dependency installation, type/unit/DOM tests, source acceptance, harness E2E, Windows installer packaging and packaged-extension acceptance. The stage script stamps the extension with the exact Git source commit. The installer and unpacked extension are copied from the same package stage into a new, non-overwriting release directory and verified against SHA-256 checksums. See [BUILD-RELEASE.md](BUILD-RELEASE.md).
+
