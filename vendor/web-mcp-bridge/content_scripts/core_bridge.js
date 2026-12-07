@@ -397,6 +397,17 @@
       return true;
     } finally { flushingTransport = false; }
   }
+  const OWN_RETRY_MS = [1500, 4000, 8000, 15000];
+  async function retryOwnTransport(ui, error) {
+    for (const wait of OWN_RETRY_MS) {
+      await WMB.sleep(wait);
+      if (await flushOwnTransport()) { ui.setActivity?.(null); ui.log('ok', WMB.t('cb.sentTo', { name: adapter.name })); return true; }
+      const composer = adapter.getComposer();
+      if (!composer || !OWN_TRANSPORT.test(WMB.dom.getText(composer))) { ui.setActivity?.(null); return false; } // sent or replaced meanwhile
+    }
+    ui.setActivity?.(null); ui.log('err', error ?? WMB.t('ad.sendFail'));
+    return false;
+  }
   let drainingOutbox = false;
   async function drainOutbox() {
     if (drainingOutbox || !state.settings.bridgeEnabled) return;
@@ -462,6 +473,12 @@
     else await send({type:'RESULT_STATE',id:entry.id,state:sent.deferred?'ready':'unknown'});
     lastDeliveredAt = Date.now();
     if(sent.unconfirmed)ui.setActivity('Проверяю подтверждение доставки');
+    else if(!sent.ok && !sent.deferred && autoSend && (() => { const box = adapter.getComposer(); return Boolean(box && OWN_TRANSPORT.test(WMB.dom.getText(box))); })()){
+      // ChatGPT did not take the submit yet (it is still finishing the turn): the result is ours and stays in the
+      // composer, so it is re-submitted shortly instead of waiting for the heartbeat; an error shows only if that fails.
+      ui.setActivity('Чат ещё не принял отправку — повторяю');
+      void retryOwnTransport(ui, sent.error);
+    }
     else ui.log(sent.ok ? 'ok' : 'err', sent.ok ? WMB.t('cb.sentTo', { name: adapter.name }) : sent.error);
     return { ok: sent.ok, message, unconfirmed:sent.unconfirmed, deferred:sent.deferred };
   }

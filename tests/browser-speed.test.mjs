@@ -105,3 +105,18 @@ test('a result left in the composer by Lumen itself is submitted once the chat i
  const otherChat=await run({text:head,entries:[{id:'op_stuck',context:{chat:'elsewhere'}}]});assert.equal(otherChat.flushed,false);
  const busy=await run({text:head,streaming:true});assert.equal(busy.flushed,false);assert.deepEqual(busy.log,[]);
 });
+
+test('a result ChatGPT did not take yet is re-submitted within seconds; the error shows only when every retry fails',async()=>{
+ const run=async(results,{replaced=false}={})=>{
+  const logs=[],activity=[];let n=0;const head='[MCP_RESULT server="g" tool="t" status="ok"]\n[GPT_AGENT_DELIVERY:op_x]\n{}';
+  const box={text:replaced?'user draft':head};
+  const c={OWN_RETRY_MS:[1,1,1,1],OWN_TRANSPORT:/^\s*\[MCP_RESULT [^\]\n]*\]\s*\[GPT_AGENT_DELIVERY:([A-Za-z0-9_.:-]+)\]/,
+   WMB:{sleep:async()=>{},t:k=>k,dom:{getText:b=>b.text}},adapter:{name:'ChatGPT',getComposer:()=>box},
+   flushOwnTransport:async()=>{const ok=results[n++]??false;if(ok)box.text='';return ok;}};
+  const ui={log:(k,m)=>logs.push(k+':'+m),setActivity:a=>activity.push(a)};
+  const ok=await actual('retryOwnTransport',c)(ui,'send failed');return {ok,logs,tries:n,activity};
+ };
+ const late=await run([false,false,true]);assert.equal(late.ok,true);assert.equal(late.tries,3);assert.deepEqual(late.logs,['ok:cb.sentTo']);assert.equal(late.activity.at(-1),null);
+ const never=await run([false,false,false,false]);assert.equal(never.ok,false);assert.equal(never.tries,4);assert.deepEqual(never.logs,['err:send failed']);
+ const gone=await run([false],{replaced:true});assert.equal(gone.ok,false);assert.equal(gone.tries,1);assert.deepEqual(gone.logs,[],'a draft that replaced the result is never touched or reported as an error');
+});
