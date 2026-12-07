@@ -91,7 +91,6 @@ test('Panel integrates auto-follow and project instructions into the existing Lu
   clear.click();await wait(w,20);
   assert.equal(saved[1],'');
   assert.equal(widget.model.projectInstructions.hasInstructions,false);
-  widget.destroy();
  }finally{w.close();}
 });
 
