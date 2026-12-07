@@ -861,6 +861,7 @@
     let leaseId = null, submitted = false;
     (async () => {
       try {
+        await send({ type: 'CONVERSATION_TASK', conversation: conversationAtSend, state: 'running', source: 'user' });
         const lease = await send({ type: 'PROJECT_CONTEXT_BEGIN', conversation: conversationAtSend });
         if (!lease?.ok) throw new Error(lease?.error ?? 'Не удалось проверить контекст выбранного проекта.');
         leaseId = lease.leaseId ?? null;
