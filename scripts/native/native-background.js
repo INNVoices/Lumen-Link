@@ -60,19 +60,21 @@ chrome.alarms?.onAlarm.addListener(alarm=>{void onLeaseAlarm(alarm,queueAdd).cat
 async function update(values){const current=await settings();const next={...current,...values};await chrome.storage.local.set({[KEYS.settings]:next});if(!next.bridgeEnabled||next.defaultPermission==='deny')client.close();await broadcast();return next;}
 async function ensureNeeded(){const s=await settings();if(!s.bridgeEnabled||s.defaultPermission==='deny'||!(await chrome.tabs.query({url:'https://chatgpt.com/*'})).length){client.close();throw Error('Откройте ChatGPT и включите Lumen Link.');}await client.ensure();const current=await settings();if(!current.bridgeEnabled||current.defaultPermission==='deny'||!(await chrome.tabs.query({url:'https://chatgpt.com/*'})).length){client.close();throw Error('Lumen Link остановлен.');}}
 /** State of one conversation: its own project and its own running work. Nothing is inherited from another chat. */
-async function snapshot(conversation,chat=null){const s=await settings();const failure=null;
+async function snapshot(conversation,chat=null){
+ const s=await settings();
  // Saved results of this chat only (legacy entries without a conversation are matched by their chat URL).
  const pending=(await readOutbox()).filter(e=>e.context?.conversation?e.context.conversation===conversation:chat!=null&&e.context?.chat===chat).length;
- const connected=client.status==='connected';let workspaceRoot=null,tools=0;
- if(connected&&conversation){try{workspaceRoot=(await client.conversation(conversation)).workspaceRoot??null;}catch{/* cached binding below */}}
- if(!workspaceRoot&&conversation){try{workspaceRoot=(await getConversation(conversation)).conversation.workspaceRoot??null;}catch{/* no project binding yet */}}
- if(workspaceRoot&&conversation){try{const cached=(await getConversation(conversation)).conversation.workspaceRoot??null;if(cached!==workspaceRoot)await setWorkspaceCache(conversation,workspaceRoot);}catch{/* snapshot remains usable */}}
- if(workspaceRoot)tools=client.toolsByRoot.get(workspaceRoot)?.length??0;
+ const connected=client.status==='connected';
+ let workspaceRoot=null,tools=0,workspaceResolved=false;
+ if(connected&&conversation){try{workspaceRoot=(await client.conversation(conversation)).workspaceRoot??null;workspaceResolved=true;}catch{/* use cached binding only if native lookup failed */}}
+ if(!workspaceResolved&&conversation){try{workspaceRoot=(await getConversation(conversation)).conversation.workspaceRoot??null;}catch{/* no project binding yet */}}
+ if(workspaceResolved&&conversation){try{const cached=(await getConversation(conversation)).conversation.workspaceRoot??null;if(cached!==workspaceRoot)await setWorkspaceCache(conversation,workspaceRoot);}catch{/* snapshot remains usable */}}
  const projectInstructions=workspaceRoot?await getProjectInstructions(workspaceRoot):{text:'',updatedAt:null,hasInstructions:false};
+ if(workspaceRoot&&connected)tools=client.toolsByRoot.get(workspaceRoot)?.length??0;
  const running=conversation?busyIn(conversation):0;
  return {ok:true,version:'1.13.0',settings:s,pendingResults:pending,notices:{items:[],unread:0},max:1,conversation,projectInstructions,
- bridge:{online:connected,launcherOnline:true,canControl:true,transport:'native',workspaceRoot,activeJob:running?{state:'running'}:null,error:failure},
- servers:[{id:'gpt-agent-native',name:'Lumen Link',slug:'gpt_agent',url:'native://gpt-agent',enabled:s.bridgeEnabled,permission:s.defaultPermission,status:connected?'connected':'disconnected',error:failure,toolCount:tools}]};
+  bridge:{online:connected,launcherOnline:true,canControl:true,transport:'native',workspaceRoot,activeJob:running?{state:'running'}:null,error:null},
+  servers:[{id:'gpt-agent-native',name:'Lumen Link',slug:'gpt_agent',url:'native://gpt-agent',enabled:s.bridgeEnabled,permission:s.defaultPermission,status:connected?'connected':'disconnected',error:null,toolCount:tools}]};
 }
 /** One snapshot for a future UI: conversation, queue, operations and sessions of a chat. */
 async function uiSnapshot(conversation){
@@ -111,8 +113,8 @@ export async function handleMessage(msg,sender={}){
   if(!conversation)throw Error('Чат не определён.');
   return projectSerial(conversation,async()=>{
    if(await activeProjectLock(conversation))return {ok:false,error:'В этом чате уже готовится отправка сообщения.'};
-   let workspaceRoot=null;if(client.status==='connected'){try{workspaceRoot=(await client.conversation(conversation)).workspaceRoot??null;}catch{/* use saved binding */}}
-   if(!workspaceRoot)workspaceRoot=(await getConversation(conversation)).conversation.workspaceRoot??null;
+   let workspaceRoot=null,workspaceResolved=false;if(client.status==='connected'){try{workspaceRoot=(await client.conversation(conversation)).workspaceRoot??null;workspaceResolved=true;}catch{/* use saved binding only on lookup failure */}}
+   if(!workspaceResolved)workspaceRoot=(await getConversation(conversation)).conversation.workspaceRoot??null;
    const projectInstructions=workspaceRoot?await getProjectInstructions(workspaceRoot):{text:'',updatedAt:null,hasInstructions:false};
    const leaseId=crypto.randomUUID();
    const all=await projectLocks();all[conversation]={leaseId,expiresAt:Date.now()+90000};
@@ -132,8 +134,8 @@ export async function handleMessage(msg,sender={}){
   if(!conversation)throw Error('Чат не определён.');
   return projectSerial(conversation,async()=>{
    await requireProjectUnlocked(conversation);
-   let workspaceRoot=null;if(client.status==='connected'){try{workspaceRoot=(await client.conversation(conversation)).workspaceRoot??null;}catch{/* use saved binding */}}
-   if(!workspaceRoot)workspaceRoot=(await getConversation(conversation)).conversation.workspaceRoot??null;
+   let workspaceRoot=null,workspaceResolved=false;if(client.status==='connected'){try{workspaceRoot=(await client.conversation(conversation)).workspaceRoot??null;workspaceResolved=true;}catch{/* use saved binding only on lookup failure */}}
+   if(!workspaceResolved)workspaceRoot=(await getConversation(conversation)).conversation.workspaceRoot??null;
    if(!workspaceRoot)return {ok:false,error:'Сначала выберите папку проекта для этого чата.'};
    const projectInstructions=await setProjectInstructions(workspaceRoot,msg.text);
    void broadcast({type:'PROJECT_INSTRUCTIONS_CHANGED',workspaceRoot}).catch(()=>{});
