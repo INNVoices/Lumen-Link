@@ -126,24 +126,6 @@ Lumen создаёт собственный work-log host с маркером **
 
 Только после этого выбирать минимальный фикс. Отдельный runtime fix требует явного решения владельца.
 
-### 1.1b Уведомление Agent Bridge об истечении lease не достигает выполняющегося агента
-
-**Статус: USER_PROVIDED_EVIDENCE + SOURCE_LEVEL_FINDING. Runtime fix не реализован.**
-
-07.12.2026 около 20:06 UTC владелец сообщил: системное уведомление моста попадает в очередь, но агент его не видит. По текущему исходному пути это соответствует локальному lease warning Agent Bridge, а не общей ленте notices расширения.
-
-Подтверждены две отдельные проблемы:
-
-1. **Задержка до конца задачи.** Lease warning добавляется в обычную очередь беседы. `queueClaim()` отказывает с `reason: task`, пока `conversation.task.state === 'running'`; `pumpQueue()` отправляет обычную очередь только при свободном composer и отсутствии генерации/ожидающего ответа. Поэтому предупреждение, возникшее во время активной задачи, может оставаться в очереди до её завершения — уже после полезного срока предупреждения.
-2. **Потеря при ошибке добавления.** `onLeaseAlarm()` сначала удаляет lease из storage, затем вызывает `queueAdd()`. Если очередь заполнена (лимит 50 несент-сообщений) или запись storage завершается ошибкой, напоминание не добавляется. Одноразовый alarm уже сработал, lease-запись удалена, а listener в `native-background.js` проглатывает исключение через `.catch(()=>{})`; повторной попытки нет.
-
-Источники: [спецификация и разбор пути](AGENT-BRIDGE-LEASE-NOTIFICATION.md), [lease-watch.js](../vendor/web-mcp-bridge/background/lease-watch.js#L78), [native-background.js](../scripts/native/native-background.js#L36), [conversation-store.js](../vendor/web-mcp-bridge/background/conversation-store.js#L96), [core_bridge.js](../vendor/web-mcp-bridge/content_scripts/core_bridge.js#L868).
-
-Текущие тесты подтверждают блокировку обычной очереди во время running task, но не проверяют alarm → enqueue, отказ `queueAdd()`, восстановление после перезапуска или доставку lease warning во время активной задачи. Точный runtime-журнал конкретного уведомления ещё не снят.
-
-**Следующее действие:** отдельный runtime fix + регрессионные тесты. Срочное уведомление должно достигать агента до истечения lease, а pending-состояние нельзя удалять до надёжной фиксации уведомления. Нужны retry без потери, дедупликация по task ID + generation, отмена устаревшего напоминания после renew/close и сохранение изоляции бесед. До отдельного запроса владельца runtime-код не менять.
-
-
 ### 1.2 Постоянные инструкции/мини-правила для каждого проекта
 
 **Статус: USER_APPROVED_BACKLOG. Реализации поля Project Instructions в проверенном снимке не подтверждено.**
@@ -599,7 +581,6 @@ Tools/Perf/README.md описывает:
 |---|---|---|
 | Автопрокрутка ChatGPT, включая background tabs, без фокуса | USER_APPROVED_BACKLOG | Спроектировать и реализовать с критериями §1.1 |
 | Поломка DOM/UI: исчезающие тела сообщений, прекращение отображения новых сообщений и orphan action toolbars | NEEDS_RUNTIME_VERIFICATION | Снять DOM snapshot при проявлении, подтвердить фактическую разметку и только затем согласовать минимальный runtime fix |
-| Lease warning Agent Bridge не доходит до выполняющейся задачи и может потеряться при отказе queueAdd | USER_PROVIDED_EVIDENCE + SOURCE_LEVEL_FINDING | Отдельный runtime fix: срочный канал/доставка до lease expiry, durable pending state, retry и dedup по task ID + generation |
 | Project Instructions per project, реально model-visible | USER_APPROVED_BACKLOG | Спроектировать injection/storage/isolation; затем E2E |
 | Ускорение всего обменного контура | USER_APPROVED_DIRECTION | Измерить текущие узкие места, затем адресные изменения |
 | Upstream tool metadata cache | RECOMMENDED_NOT_APPROVED | Проверить SDK TTL/cache на Agent Bridge |
@@ -624,7 +605,6 @@ Tools/Perf/README.md описывает:
 
 ### В Lumen Link
 
-- [AGENT-BRIDGE-LEASE-NOTIFICATION.md](AGENT-BRIDGE-LEASE-NOTIFICATION.md) — наблюдение, подтверждённые причины задержки/потери lease warning и критерии будущего исправления.
 - [FUTURE-IMPROVEMENTS.md](FUTURE-IMPROVEMENTS.md) — первоначальные пользовательские требования по autoscroll и project instructions.
 - [BATCHING-PERFORMANCE-AUDIT.md](BATCHING-PERFORMANCE-AUDIT.md) — подробный batching audit и measurement plan.
 - [CHAT-AGENT-MODEL-AUDIT.md](CHAT-AGENT-MODEL-AUDIT.md) — независимый разбор chat vs agent и task-harness proposal.
