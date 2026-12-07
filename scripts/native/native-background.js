@@ -2,6 +2,7 @@ import {revision} from './build-info.js';
 import '../shared/i18n.js';
 import {DEFAULT_SETTINGS,STORAGE_KEYS as KEYS,PERMISSIONS} from '../shared/constants.js';
 import {NativeClient} from './native-client.js';
+import {getProjectInstructions,setProjectInstructions} from './project-instructions.js';
 import {callWithLocalWait,describeWaitMode} from './job-wait.js';
 import {observeBridgeWrite,onLeaseAlarm} from './lease-watch.js';
 import {readOutbox,assertResultCapacity,renameOutbox} from './delivery-outbox.js';
@@ -14,6 +15,25 @@ const busy=new Map(); // operation id -> conversation of a running tool call (re
 const busyTotal=()=>busy.size;
 const busyIn=conversation=>[...busy.values()].filter(c=>c===conversation).length;
 const CONVERSATION=/^[ct]_[A-Za-z0-9_-]{1,100}$/;
+const PROJECT_LOCKS='lumen_link_project_context_locks_v1';
+const projectTails=new Map();
+function projectSerial(conversation,work){
+ const previous=projectTails.get(conversation)??Promise.resolve();
+ const current=previous.catch(()=>{}).then(work);
+ projectTails.set(conversation,current);
+ return current.finally(()=>{if(projectTails.get(conversation)===current)projectTails.delete(conversation);});
+}
+async function projectLocks(){return (await chrome.storage.local.get(PROJECT_LOCKS))[PROJECT_LOCKS]??{};}
+async function activeProjectLock(conversation){
+ const all=await projectLocks(),lock=all[conversation];
+ if(lock&&lock.expiresAt>Date.now())return lock;
+ if(lock){delete all[conversation];await chrome.storage.local.set({[PROJECT_LOCKS]:all});}
+ return null;
+}
+async function requireProjectUnlocked(conversation){
+ const lock=await activeProjectLock(conversation);
+ if(lock)throw Error('Сейчас формируется сообщение с контекстом проекта. Повторите действие после отправки.');
+}
 const checkId=id=>{if(id==null)return null;if(!CONVERSATION.test(String(id)))throw Error('Invalid conversation id');return String(id);};
 /** A message still naming a renamed temporary chat is applied to the chat it became. */
 const conversationOf=async msg=>{const id=checkId(msg?.conversation);return id?resolveAlias(id):null;};
@@ -29,7 +49,10 @@ client.onNotification=(method,params)=>{
  // Settings changed on disk: pages re-read their tools now instead of on the next heartbeat.
  if(method==='lumen/tools_changed')void broadcast().catch(()=>{});
  if(method==='lumen/session_changed')void broadcast({type:'SESSION_CHANGED',session:params.session}).catch(()=>{});
- if(method==='lumen/conversation_changed'&&params.conversation&&CONVERSATION.test(params.conversation))void setWorkspaceCache(params.conversation,params.workspaceRoot??null).catch(()=>{});
+ if(method==='lumen/conversation_changed'&&params.conversation&&CONVERSATION.test(params.conversation)){
+  void setWorkspaceCache(params.conversation,params.workspaceRoot??null).catch(()=>{});
+  void broadcast().catch(()=>{});
+ }
 };
 void recoverOperations().catch(()=>{});
 // Registered synchronously at startup so a fired alarm wakes this worker.
@@ -37,16 +60,22 @@ chrome.alarms?.onAlarm.addListener(alarm=>{void onLeaseAlarm(alarm,queueAdd).cat
 async function update(values){const current=await settings();const next={...current,...values};await chrome.storage.local.set({[KEYS.settings]:next});if(!next.bridgeEnabled||next.defaultPermission==='deny')client.close();await broadcast();return next;}
 async function ensureNeeded(){const s=await settings();if(!s.bridgeEnabled||s.defaultPermission==='deny'||!(await chrome.tabs.query({url:'https://chatgpt.com/*'})).length){client.close();throw Error('Откройте ChatGPT и включите Lumen Link.');}await client.ensure();const current=await settings();if(!current.bridgeEnabled||current.defaultPermission==='deny'||!(await chrome.tabs.query({url:'https://chatgpt.com/*'})).length){client.close();throw Error('Lumen Link остановлен.');}}
 /** State of one conversation: its own project and its own running work. Nothing is inherited from another chat. */
-async function snapshot(conversation,chat=null){const s=await settings();const failure=null;
+async function snapshot(conversation,chat=null){
+ const s=await settings();
  // Saved results of this chat only (legacy entries without a conversation are matched by their chat URL).
  const pending=(await readOutbox()).filter(e=>e.context?.conversation?e.context.conversation===conversation:chat!=null&&e.context?.chat===chat).length;
- const connected=client.status==='connected';let workspaceRoot=null,tools=0;
- if(connected&&conversation){try{workspaceRoot=(await client.conversation(conversation)).workspaceRoot??null;}catch{/* reported by refresh */}}
- if(workspaceRoot)tools=client.toolsByRoot.get(workspaceRoot)?.length??0;
+ const connected=client.status==='connected';
+ let workspaceRoot=null,tools=0,workspaceResolved=false;
+ if(connected&&conversation){try{workspaceRoot=(await client.conversation(conversation)).workspaceRoot??null;workspaceResolved=true;}catch{/* use cached binding only if native lookup failed */}}
+ if(!workspaceResolved&&conversation){try{workspaceRoot=(await getConversation(conversation)).conversation.workspaceRoot??null;}catch{/* no project binding yet */}}
+ if(workspaceResolved&&conversation){try{const cached=(await getConversation(conversation)).conversation.workspaceRoot??null;if(cached!==workspaceRoot)await setWorkspaceCache(conversation,workspaceRoot);}catch{/* snapshot remains usable */}}
+ const projectInstructions=workspaceRoot?await getProjectInstructions(workspaceRoot):{text:'',updatedAt:null,hasInstructions:false};
+ if(workspaceRoot&&connected)tools=client.toolsByRoot.get(workspaceRoot)?.length??0;
  const running=conversation?busyIn(conversation):0;
- return {ok:true,version:'1.13.0',settings:s,pendingResults:pending,notices:{items:[],unread:0},max:1,conversation,
- bridge:{online:connected,launcherOnline:true,canControl:true,transport:'native',workspaceRoot,activeJob:running?{state:'running'}:null,error:failure},
- servers:[{id:'gpt-agent-native',name:'Lumen Link',slug:'gpt_agent',url:'native://gpt-agent',enabled:s.bridgeEnabled,permission:s.defaultPermission,status:connected?'connected':'disconnected',error:failure,toolCount:tools}]};}
+ return {ok:true,version:'1.13.0',settings:s,pendingResults:pending,notices:{items:[],unread:0},max:1,conversation,projectInstructions,
+  bridge:{online:connected,launcherOnline:true,canControl:true,transport:'native',workspaceRoot,activeJob:running?{state:'running'}:null,error:null},
+  servers:[{id:'gpt-agent-native',name:'Lumen Link',slug:'gpt_agent',url:'native://gpt-agent',enabled:s.bridgeEnabled,permission:s.defaultPermission,status:connected?'connected':'disconnected',error:null,toolCount:tools}]};
+}
 /** One snapshot for a future UI: conversation, queue, operations and sessions of a chat. */
 async function uiSnapshot(conversation){
  const [{conversation:c},ops]=await Promise.all([getConversation(conversation),listOperations({conversation})]);
@@ -80,13 +109,55 @@ export async function handleMessage(msg,sender={}){
  case 'OPERATION_UPDATE':return updateOperation(msg.id,msg.patch);
  case 'OPERATION_LIST':return listOperations(msg,sender);
  case 'BRIDGE_GLOBAL':{if(!['start','stop','restart'].includes(msg.action))throw Error('Invalid action');if(msg.action!=='start')client.close();await update({bridgeEnabled:msg.action!=='stop'});if(msg.action!=='stop')await ensureNeeded();return {ok:true};}
+ case 'PROJECT_CONTEXT_BEGIN':{
+  if(!conversation)throw Error('Чат не определён.');
+  return projectSerial(conversation,async()=>{
+   if(await activeProjectLock(conversation))return {ok:false,error:'В этом чате уже готовится отправка сообщения.'};
+   let workspaceRoot=null,workspaceResolved=false;if(client.status==='connected'){try{workspaceRoot=(await client.conversation(conversation)).workspaceRoot??null;workspaceResolved=true;}catch{/* use saved binding only on lookup failure */}}
+   if(!workspaceResolved)workspaceRoot=(await getConversation(conversation)).conversation.workspaceRoot??null;
+   const projectInstructions=workspaceRoot?await getProjectInstructions(workspaceRoot):{text:'',updatedAt:null,hasInstructions:false};
+   const leaseId=crypto.randomUUID();
+   const all=await projectLocks();all[conversation]={leaseId,expiresAt:Date.now()+90000};
+   await chrome.storage.local.set({[PROJECT_LOCKS]:all});
+   return {ok:true,leaseId,workspaceRoot,projectInstructions};
+  });
+ }
+ case 'PROJECT_CONTEXT_END':{
+  if(!conversation||!msg.leaseId)return {ok:true,released:false};
+  return projectSerial(conversation,async()=>{
+   const all=await projectLocks(),lock=all[conversation];
+   if(!lock||lock.leaseId!==msg.leaseId)return {ok:true,released:false};
+   delete all[conversation];await chrome.storage.local.set({[PROJECT_LOCKS]:all});return {ok:true,released:true};
+  });
+ }
+ case 'PROJECT_INSTRUCTIONS_SET':{
+  if(!conversation)throw Error('Чат не определён.');
+  return projectSerial(conversation,async()=>{
+   await requireProjectUnlocked(conversation);
+   let workspaceRoot=null,workspaceResolved=false;if(client.status==='connected'){try{workspaceRoot=(await client.conversation(conversation)).workspaceRoot??null;workspaceResolved=true;}catch{/* use saved binding only on lookup failure */}}
+   if(!workspaceResolved)workspaceRoot=(await getConversation(conversation)).conversation.workspaceRoot??null;
+   if(!workspaceRoot)return {ok:false,error:'Сначала выберите папку проекта для этого чата.'};
+   const projectInstructions=await setProjectInstructions(workspaceRoot,msg.text);
+   void broadcast({type:'PROJECT_INSTRUCTIONS_CHANGED',workspaceRoot}).catch(()=>{});
+   return {ok:true,workspaceRoot,projectInstructions};
+  });
+ }
  // Binding a project changes only this chat; work already running elsewhere keeps its project.
- case 'CHOOSE_WORKSPACE':{await ensureNeeded();if(!conversation)throw Error('Чат не определён.');const result=await client.chooseWorkspace(conversation);if(!result.cancelled)await setWorkspaceCache(conversation,result.workspaceRoot);await broadcast();return {ok:true,...result};}
+ case 'CHOOSE_WORKSPACE':{
+  if(!conversation)throw Error('Чат не определён.');
+  return projectSerial(conversation,async()=>{
+   await ensureNeeded();await requireProjectUnlocked(conversation);
+   const result=await client.chooseWorkspace(conversation);
+   if(!result.cancelled)await setWorkspaceCache(conversation,result.workspaceRoot);
+   await broadcast();return {ok:true,...result};
+  });
+ }
  case 'CONVERSATION_RENAME':{const to=checkId(msg.to),from=checkId(msg.from);if(!from||!to)throw Error('Invalid conversation id');
   const chat=typeof msg.chat==='string'&&msg.chat.startsWith('https://chatgpt.com/')?msg.chat:null;
   // Everything of the temporary chat moves: binding and sessions (local component), operations, queue, outbox, busy.
   if(client.status==='connected')await client.request('agent/conversation_rename',{from,to},10000);
   const renamed=await renameConversation(from,to,chat);await renameOperations(from,to);await renameOutbox(from,to,chat);
+  const locks=await projectLocks();if(locks[from]&&!locks[to])locks[to]=locks[from];delete locks[from];await chrome.storage.local.set({[PROJECT_LOCKS]:locks});
   for(const [id,c] of busy)if(c===from)busy.set(id,to);
   return renamed;}
  case 'CONVERSATION_GET':return getConversation(conversation);

@@ -6,7 +6,7 @@ async function fixture(){
  const store={},events={},ports=[];let reloads=0,installedRevision='development';globalThis.fetch=async()=>({ok:true,json:async()=>({revision:installedRevision})});let tabs=[{id:1,url:'https://chatgpt.com/c/fixture'}];
  globalThis.chrome={runtime:{reload(){reloads++;},id:'fixture',getURL:()=> 'chrome-extension://fixture/',onMessage:{addListener(){}},connectNative(name){assert.equal(name,'com.innvoices.gpt_agent');const listeners={},port={closed:false,onMessage:{addListener:f=>listeners.message=f},onDisconnect:{addListener:f=>listeners.disconnect=f},disconnect(){this.closed=true;listeners.disconnect?.();},postMessage(msg){const custom=msg.id&&globalThis.__nativeCall?.(msg);if(custom){custom.then(r=>listeners.message({id:msg.id,...r}));return;}const result=msg.method==='agent/status'?{workspaceRoot:'C:/fixture'}:msg.method==='tools/list'?{tools:[{name:'git_status'}]}:{};if(msg.id)queueMicrotask(()=>listeners.message({id:msg.id,result}));}};ports.push(port);return port;}},storage:{local:{async get(key){return {[key]:structuredClone(store[key])};},async set(values){Object.assign(store,structuredClone(values));}}},tabs:{async query(){return tabs;},async sendMessage(){},onRemoved:{addListener:f=>events.removed=f},onUpdated:{addListener:f=>events.updated=f}}};
  let source=await readFile(new URL('scripts/native/native-background.js',repo),'utf8');
- const replacements={'./build-info.js':'scripts/native/build-info.js','../shared/i18n.js':'vendor/web-mcp-bridge/shared/i18n.js','../shared/constants.js':'vendor/web-mcp-bridge/shared/constants.js','./native-client.js':'scripts/native/native-client.js','./job-wait.js':'vendor/web-mcp-bridge/background/job-wait.js','./lease-watch.js':'vendor/web-mcp-bridge/background/lease-watch.js','./delivery-outbox.js':'vendor/web-mcp-bridge/background/delivery-outbox.js','./operation-store.js':'vendor/web-mcp-bridge/background/operation-store.js','./conversation-store.js':'vendor/web-mcp-bridge/background/conversation-store.js'};
+ const replacements={'./build-info.js':'scripts/native/build-info.js','../shared/i18n.js':'vendor/web-mcp-bridge/shared/i18n.js','../shared/constants.js':'vendor/web-mcp-bridge/shared/constants.js','./native-client.js':'scripts/native/native-client.js','./job-wait.js':'vendor/web-mcp-bridge/background/job-wait.js','./lease-watch.js':'vendor/web-mcp-bridge/background/lease-watch.js','./project-instructions.js':'scripts/native/project-instructions.js','./delivery-outbox.js':'vendor/web-mcp-bridge/background/delivery-outbox.js','./operation-store.js':'vendor/web-mcp-bridge/background/operation-store.js','./conversation-store.js':'vendor/web-mcp-bridge/background/conversation-store.js'};
  for(const [from,to]of Object.entries(replacements))source=source.replaceAll("'"+from+"'","'"+new URL(to,repo).href+"'");
  const module=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64')+'#'+Math.random());
  return {store,ports,events,module,reloads:()=>reloads,replaceRevision:value=>{installedRevision=value;},clearTabs:()=>{tabs=[];},sender:{id:'fixture',url:'https://chatgpt.com/c/fixture'}};
@@ -66,6 +66,70 @@ test('11: the worker never switches tabs or windows, whatever old settings say',
  assert.equal((await B(f,{type:'FOCUS_TAB'})).ok,false);assert.equal(switched,0);
  assert.notEqual((await B(f,{type:'GET_STATE'})).settings.focusFallback,true);
 });
+
+test('project instructions persist by workspace, are visible in snapshots, and can be cleared',async()=>{
+ const f=await fixture();
+ try{
+  await B(f,{type:'GET_ACTIVE_TOOLS',conversation:'c_project'});
+  const saved=await B(f,{type:'PROJECT_INSTRUCTIONS_SET',conversation:'c_project',text:'Не запускай cook.\nПроверяй diff.'});
+  assert.equal(saved.ok,true);
+  assert.equal(saved.projectInstructions.text,'Не запускай cook.\nПроверяй diff.');
+  const state=await B(f,{type:'GET_STATE',conversation:'c_project'});
+  assert.equal(state.bridge.workspaceRoot,'C:/fixture');
+  assert.equal(state.projectInstructions.text,'Не запускай cook.\nПроверяй diff.');
+  const cleared=await B(f,{type:'PROJECT_INSTRUCTIONS_SET',conversation:'c_project',text:''});
+  assert.equal(cleared.projectInstructions.hasInstructions,false);
+  assert.equal((await B(f,{type:'GET_STATE',conversation:'c_project'})).projectInstructions.text,'');
+ }finally{}
+});
+
+test('project context lease blocks workspace changes and instruction edits until send completes',async()=>{
+ const f=await fixture();
+ try{
+  await B(f,{type:'GET_ACTIVE_TOOLS',conversation:'c_lock'});
+  await B(f,{type:'PROJECT_INSTRUCTIONS_SET',conversation:'c_lock',text:'Правила проекта'});
+  const lease=await B(f,{type:'PROJECT_CONTEXT_BEGIN',conversation:'c_lock'});
+  assert.equal(lease.ok,true);assert.ok(lease.leaseId);
+  assert.equal(lease.projectInstructions.text,'Правила проекта');
+  const edit=await B(f,{type:'PROJECT_INSTRUCTIONS_SET',conversation:'c_lock',text:'Другие правила'});
+  assert.equal(edit.ok,false);assert.match(edit.error,/формируется отправка/);
+  await assert.rejects(()=>B(f,{type:'CHOOSE_WORKSPACE',conversation:'c_lock'}),/формируется отправка/);
+  const released=await B(f,{type:'PROJECT_CONTEXT_END',conversation:'c_lock',leaseId:lease.leaseId});
+  assert.equal(released.released,true);
+  const editAgain=await B(f,{type:'PROJECT_INSTRUCTIONS_SET',conversation:'c_lock',text:'Другие правила'});
+  assert.equal(editAgain.ok,true);
+ }finally{}
+});
+
+test('temporary chat rename carries the active project-context lease to the permanent conversation',async()=>{
+ const f=await fixture();
+ try{
+  await B(f,{type:'GET_ACTIVE_TOOLS',conversation:'t_draft'});
+  const lease=await B(f,{type:'PROJECT_CONTEXT_BEGIN',conversation:'t_draft'});
+  await B(f,{type:'CONVERSATION_RENAME',from:'t_draft',to:'c_final',chat:'https://chatgpt.com/c/final'});
+  await assert.rejects(()=>B(f,{type:'CHOOSE_WORKSPACE',conversation:'c_final'}),/формируется отправка/);
+  const released=await B(f,{type:'PROJECT_CONTEXT_END',conversation:'c_final',leaseId:lease.leaseId});
+  assert.equal(released.released,true);
+ }finally{}
+});
+
+test('cached project instructions remain available to manual sends while the bridge is stopped',async()=>{
+ const f=await fixture();
+ try{
+  await B(f,{type:'GET_ACTIVE_TOOLS',conversation:'c_offline'});
+  await B(f,{type:'PROJECT_INSTRUCTIONS_SET',conversation:'c_offline',text:'Остаётся доступным офлайн.'});
+  const conversations=f.store.lumen_link_conversations_v1??{};
+  conversations.c_offline={id:'c_offline',workspaceRoot:'C:/fixture',task:{state:'idle',since:Date.now(),source:null},queue:[],paused:false,pauseReason:null,nextRequested:false,updatedAt:Date.now()};
+  f.store.lumen_link_conversations_v1=conversations;
+  await B(f,{type:'BRIDGE_GLOBAL',action:'stop'});
+  const begin=await B(f,{type:'PROJECT_CONTEXT_BEGIN',conversation:'c_offline'});
+  assert.equal(begin.ok,true);
+  assert.equal(begin.workspaceRoot,'C:/fixture');
+  assert.equal(begin.projectInstructions.text,'Остаётся доступным офлайн.');
+  await B(f,{type:'PROJECT_CONTEXT_END',conversation:'c_offline',leaseId:begin.leaseId});
+ }finally{}
+});
+
 test('5: saved results are counted per chat',async()=>{
  const f=await fixture();
  await B(f,{type:'QUEUE_RESULT',entry:{id:'op_saved_a',context:{chat:'https://chatgpt.com/c/fixture',conversation:'c_fixture'},payload:{}}});

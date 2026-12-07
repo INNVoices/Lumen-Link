@@ -36,6 +36,10 @@ button:disabled,select:disabled{opacity:.45;cursor:default}
 .toggle:hover{background:var(--l-hover);color:var(--l-fg)}
 .toggle .l-icon{transition:transform var(--l-dur) var(--l-ease)}.open .toggle .l-icon{transform:rotate(180deg)}
 .hint{flex:none;font-size:var(--l-small);color:var(--l-accent);padding:0 6px;white-space:nowrap}
+.follow{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:none;height:30px;padding:0 9px;border:1px solid var(--l-line);border-radius:var(--l-r-m);color:var(--l-fg-2);font-size:var(--l-small);white-space:nowrap;transition:background var(--l-dur),color var(--l-dur),border-color var(--l-dur)}
+.follow:hover:not(:disabled){background:var(--l-hover);color:var(--l-fg)}
+.follow[aria-pressed=true]{color:var(--l-accent);border-color:color-mix(in srgb,var(--l-accent) 32%,var(--l-line))}
+.follow:disabled{opacity:.45}
 
 /* Lumen Signal: an outer glow that follows the composer shape. It is a separate layer (no style is added to the
    composer), shadow only outside the box, pointer-events none, opacity-only animation. */
@@ -104,6 +108,13 @@ button:disabled,select:disabled{opacity:.45;cursor:default}
 .select-wrap>.l-icon{position:absolute;right:8px;top:8px;pointer-events:none;color:var(--l-fg-2)}
 option{background:var(--l-surface);color:var(--l-fg)}
 .note{padding:0 10px 6px 38px;font-size:var(--l-small);line-height:var(--l-small-leading);color:var(--l-fg-3)}
+.project-editor{padding:2px 10px 10px 38px}
+.project-editor textarea{display:block;width:100%;min-height:112px;max-height:240px;padding:9px 10px;border:1px solid var(--l-line);border-radius:var(--l-r-m);background:var(--l-bg);color:var(--l-fg);font:inherit;font-size:var(--l-small);line-height:1.55;resize:vertical;outline:none}
+.project-editor textarea:focus{border-color:var(--l-accent);box-shadow:0 0 0 1px color-mix(in srgb,var(--l-accent) 18%,transparent)}
+.project-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:5px 1px 8px;color:var(--l-fg-3);font-size:12px}
+.project-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.project-state{margin:0 0 7px;font-size:var(--l-small);color:var(--l-fg-2);overflow-wrap:anywhere}
+.project-state.error{padding:0;background:none;color:var(--l-danger)}
 details>summary{display:flex;align-items:center;gap:10px;min-height:40px;padding:0 10px;border-radius:var(--l-r-m);cursor:pointer;list-style:none;color:var(--l-fg)}
 details>summary::-webkit-details-marker{display:none}
 details>summary:hover{background:var(--l-hover)}
@@ -137,7 +148,7 @@ time{font-size:12px;color:var(--l-fg-3);flex:none;font-variant-numeric:tabular-n
 .session-view .meta{display:flex;gap:12px;flex-wrap:wrap;padding:0 10px;font-size:12px;color:var(--l-fg-2)}
 .empty{color:var(--l-fg-3);padding:6px 10px;font-size:var(--l-small)}
 /* Narrow: the mark stays, the brand word and the project name give way to the status (full name in the chip tooltip and the panel). */
-@media(max-width:520px){.brand{display:none}.chip>.ellipsis{display:none}.chip{max-width:none;padding:0 8px}.hint{display:none}.content{padding:4px}.row{padding:6px 8px}.heading{padding:0 6px}}
+@media(max-width:520px){.brand{display:none}.chip>.ellipsis{display:none}.chip{max-width:none;padding:0 8px}.hint{display:none}.follow{width:30px;padding:0}.follow>span{display:none}.content{padding:4px}.row{padding:6px 8px}.heading{padding:0 6px}.project-editor{padding-left:34px;padding-right:6px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 `;
   function element(tag, text, parent, attrs = {}) {
@@ -156,6 +167,7 @@ time{font-size:12px;color:var(--l-fg-3);flex:none;font-variant-numeric:tabular-n
   class Widget {
     constructor(handlers) {
       this.handlers = handlers; this.model = {}; this.approvals = []; this.open = false;
+      this.projectInstructionsDraft = ''; this.projectInstructionsRoot = null; this.projectInstructionsDirty = false; this.projectInstructionsStatus = 'saved'; this.projectInstructionsError = '';
       this.disclosures = new Set(); this.host = document.createElement('div'); this.host.dataset.gptAgentPanel = '';
       this.shadow = this.host.attachShadow({mode: 'open'});
       element('style', css, this.shadow);
@@ -165,6 +177,8 @@ time{font-size:12px;color:var(--l-fg-3);flex:none;font-variant-numeric:tabular-n
       this.heading = element('button', '', this.bar, {type: 'button', class: 'heading', 'aria-controls': 'll-body', 'aria-expanded': 'false'});
       this.heading.dataset.focus = 'expand'; this.heading.onclick = () => this.setOpen(!this.open);
       this.hint = element('span', null, this.bar, {class: 'hint', hidden: ''});
+      this.followButton = element('button', null, this.bar, {type: 'button', class: 'follow', 'aria-label': 'Следить за новым содержимым', 'aria-pressed': 'false', title: 'Следить за новым содержимым'});
+      this.followButton.onclick = () => this.handlers.onToggleFollow?.();
       this.chip = element('button', null, this.bar, {type: 'button', class: 'chip'}); this.chip.dataset.focus = 'project-chip';
       this.chip.onclick = () => this.handlers.onChooseWorkspace?.();
       this.toggleButton = element('button', null, this.bar, {type: 'button', class: 'toggle', tabindex: '-1', 'aria-hidden': 'true'});
@@ -397,6 +411,16 @@ time{font-size:12px;color:var(--l-fg-3);flex:none;font-variant-numeric:tabular-n
       const active = this.shadow.activeElement, focus = active?.dataset.focus, scroll = this.content.scrollTop;
       for (const details of this.content.querySelectorAll('details')) details.open ? this.disclosures.add(details.dataset.disclosure) : this.disclosures.delete(details.dataset.disclosure);
       const m = this.model, running = !!m.bridge?.online && m.bridgeEnabled !== false;
+      const projectRoot = m.bridge?.workspaceRoot ?? null;
+      if (projectRoot !== this.projectInstructionsRoot) {
+        this.projectInstructionsRoot = projectRoot;
+        this.projectInstructionsDraft = m.projectInstructions?.text ?? '';
+        this.projectInstructionsDirty = false;
+        this.projectInstructionsStatus = 'saved';
+        this.projectInstructionsError = '';
+      } else if (!this.projectInstructionsDirty && m.projectInstructions) {
+        this.projectInstructionsDraft = m.projectInstructions.text ?? '';
+      }
       // A chat without a project has no tools by design: it is connected, not "connecting".
       const ready = running && m.servers?.some(server => server.status === 'connected') && (m.toolCount > 0 || !m.bridge?.workspaceRoot);
       const activeOp = m.activeOperation;
@@ -430,6 +454,14 @@ time{font-size:12px;color:var(--l-fg-3);flex:none;font-variant-numeric:tabular-n
       this.toggleButton.title = this.open ? 'Свернуть' : 'Раскрыть';
       const queueing = m.task?.state === 'running' && running;
       this.hint.hidden = !queueing; this.hint.textContent = queueing ? 'Enter — в очередь' : '';
+      const follow = m.scrollFollow ?? {};
+      this.followButton.disabled = !follow.available;
+      this.followButton.setAttribute('aria-pressed', String(Boolean(follow.following)));
+      this.followButton.setAttribute('aria-label', follow.following ? 'Приостановить автопрокрутку' : 'Следить за новым содержимым');
+      this.followButton.title = follow.available ? (follow.following ? 'Автопрокрутка включена · нажмите, чтобы приостановить' : 'Автопрокрутка приостановлена · нажмите, чтобы следить') : 'Контейнер переписки пока не найден';
+      this.followButton.replaceChildren();
+      icon(follow.following ? 'pause' : 'arrowDown', this.followButton, 15);
+      element('span', follow.following ? 'Пауза' : 'Следить', this.followButton);
       this.renderQueue(m);
 
       // Keep controls alive while a select is being operated; the next change/blur refreshes them.
@@ -461,7 +493,71 @@ time{font-size:12px;color:var(--l-fg-3);flex:none;font-variant-numeric:tabular-n
       element('div', 'Проект этого чата', workspaceText, {class: 'caption'});
       element('span', project || 'Выберите папку', workspaceText, {class: 'value workspace-name', title: m.bridge?.workspaceRoot || ''});
       const choose = this.button(project ? 'Сменить' : 'Выбрать', () => this.handlers.onChooseWorkspace?.(), workspace, 'project');
-      choose.disabled = !!m.bridgeBusy || !m.bridge?.launcherOnline; choose.title = 'Выбрать папку проекта для этого чата. Уже запущенные команды продолжат работу в своей папке.';
+      choose.disabled = !!m.bridgeBusy || !!m.projectContextBusy || !m.bridge?.launcherOnline; choose.title = 'Выбрать папку проекта для этого чата. Уже запущенные команды продолжат работу в своей папке.';
+
+      const savedInstructions = m.projectInstructions?.text ?? '';
+      const instructionsState = this.projectInstructionsStatus === 'saving' ? 'Сохранение…'
+        : this.projectInstructionsStatus === 'error' ? 'Не сохранено'
+        : this.projectInstructionsDirty ? 'Есть изменения'
+        : savedInstructions.trim() ? 'Активны' : 'Не заданы';
+      const instructions = this.details('project-instructions', 'Инструкции проекта', main, 'file', project ? instructionsState : 'нет проекта');
+      const instructionsBody = element('div', '', instructions, {class: 'project-editor'});
+      if (!project) {
+        element('p', 'Сначала выберите папку проекта. Инструкции будут общими для всех чатов, привязанных к этому проекту.', instructionsBody, {class: 'project-state'});
+      } else {
+        element('p', 'Эти правила добавляются к каждому вашему сообщению в этом проекте, включая сообщения из очереди. Они не меняют разрешения и доступ к инструментам.', instructionsBody, {class: 'project-state'});
+        const editor = element('textarea', null, instructionsBody, {rows: '5', maxlength: '8000', 'aria-label': 'Инструкции проекта', placeholder: 'Например:\n• Сначала изучай связанные файлы и тесты\n• Не запускай тяжёлую сборку без отдельного разрешения\n• В отчёте указывай точные проверки и результаты'});
+        editor.value = this.projectInstructionsDraft;
+        editor.disabled = Boolean(m.projectContextBusy);
+        editor.spellcheck = true;
+        const meta = element('div', '', instructionsBody, {class: 'project-meta'});
+        const count = element('span', `${editor.value.length.toLocaleString('ru-RU')} / 8 000`, meta);
+        const status = element('span', this.projectInstructionsError || (this.projectInstructionsStatus === 'saving' ? 'Сохранение…' : this.projectInstructionsStatus === 'error' ? 'Ошибка сохранения' : this.projectInstructionsDirty ? 'Не сохранено' : savedInstructions.trim() ? 'Сохранено' : 'Пока пусто'), meta, {role: 'status', 'aria-live': 'polite'});
+        const summaryMeta = instructions.querySelector('summary .caption');
+        const actions = element('div', '', instructionsBody, {class: 'project-actions'});
+        const save = this.button('Сохранить', async () => {
+          if (!this.projectInstructionsDirty || this.projectInstructionsStatus === 'saving') return;
+          this.projectInstructionsStatus = 'saving'; this.projectInstructionsError = '';
+          save.disabled = true; clear.disabled = true; status.textContent = 'Сохранение…';
+          const result = await this.handlers.onSaveProjectInstructions?.(this.projectInstructionsDraft);
+          if (result?.ok) {
+            this.model.projectInstructions = result.projectInstructions;
+            this.projectInstructionsDraft = result.projectInstructions?.text ?? '';
+            this.projectInstructionsDirty = false; this.projectInstructionsStatus = 'saved'; this.projectInstructionsError = '';
+          } else {
+            this.projectInstructionsStatus = 'error'; this.projectInstructionsError = result?.error ?? 'Не удалось сохранить инструкции.';
+          }
+          this.render();
+        }, actions, 'project-instructions-save', 'check', 'primary');
+        const clear = this.button('Очистить', async () => {
+          if (!this.projectInstructionsDraft && !savedInstructions) return;
+          this.projectInstructionsStatus = 'saving'; this.projectInstructionsError = '';
+          save.disabled = true; clear.disabled = true; status.textContent = 'Очистка…';
+          const result = await this.handlers.onSaveProjectInstructions?.('');
+          if (result?.ok) {
+            this.model.projectInstructions = result.projectInstructions;
+            this.projectInstructionsDraft = ''; this.projectInstructionsDirty = false;
+            this.projectInstructionsStatus = 'saved'; this.projectInstructionsError = '';
+          } else {
+            this.projectInstructionsStatus = 'error'; this.projectInstructionsError = result?.error ?? 'Не удалось очистить инструкции.';
+          }
+          this.render();
+        }, actions, 'project-instructions-clear', null, 'quiet');
+        save.disabled = !this.projectInstructionsDirty || this.projectInstructionsStatus === 'saving' || Boolean(m.projectContextBusy);
+        clear.disabled = (!this.projectInstructionsDraft && !savedInstructions) || this.projectInstructionsStatus === 'saving' || Boolean(m.projectContextBusy);
+        editor.oninput = () => {
+          this.projectInstructionsDraft = editor.value;
+          this.projectInstructionsDirty = editor.value !== savedInstructions;
+          this.projectInstructionsStatus = this.projectInstructionsDirty ? 'dirty' : 'saved';
+          this.projectInstructionsError = '';
+          if (summaryMeta) summaryMeta.textContent = this.projectInstructionsDirty ? 'Есть изменения' : savedInstructions.trim() ? 'Активны' : 'Не заданы';
+          count.textContent = `${editor.value.length.toLocaleString('ru-RU')} / 8 000`;
+          status.textContent = this.projectInstructionsDirty ? 'Не сохранено' : savedInstructions.trim() ? 'Сохранено' : 'Пока пусто';
+          save.disabled = !this.projectInstructionsDirty;
+          clear.disabled = (!editor.value && !savedInstructions);
+        };
+        editor.onblur = () => { if (this.renderPending) queueMicrotask(() => this.render()); };
+      }
       const connection = element('div', '', main, {class: 'row'}); icon('power', connection, 18);
       const connectionText = element('div', '', connection, {class: 'grow'});
       element('div', 'Подключение', connectionText, {class: 'caption'});

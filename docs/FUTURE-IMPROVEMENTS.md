@@ -4,6 +4,8 @@ Planned product improvements for Lumen Link. These are design requirements, not 
 
 ## 1. Conversation auto-follow, including background tabs
 
+**Implementation status:** in feature branch `feature/autofollow-project-instructions-release-builder`; automated and real-site acceptance still pending.
+
 **Goal:** keep the newest assistant output visible while a response is being generated, even when the ChatGPT conversation tab is not the active browser tab.
 
 ### Expected behavior
@@ -33,6 +35,8 @@ A background tab can be throttled or suspended by the browser. The feature must 
 - No regression to message parsing, queue delivery, or the compact Lumen panel.
 
 ## 2. Per-project instructions and notes
+
+**Implementation status:** in feature branch `feature/autofollow-project-instructions-release-builder`; manual/queued-send and cross-project acceptance still pending.
 
 **Goal:** let the user attach a short, persistent set of project-specific rules/context to a selected project, so ChatGPT receives it whenever that project is active.
 
@@ -72,8 +76,36 @@ Preferred implementation to investigate:
 - Manual sends, queued sends, retries, and temporary/new chats have defined and tested behavior.
 - Existing project binding, queue, and permissions behavior remains unchanged.
 
+## 3. One-click Windows release bundle
+
+**Implementation status:** BAT and release pipeline are in the feature branch; Windows end-to-end acceptance and artifact verification still pending.
+
+**Goal:** a developer can build the complete installable Lumen Link release from one committed source snapshot by running `Build-Release.bat`.
+
+### Expected behavior
+- Validate Node.js/npm, Git, Windows PowerShell and the .NET Framework compiler.
+- Install pinned dependencies reproducibly and run the complete checks.
+- Run source acceptance, browser harness E2E and packaged-extension acceptance.
+- Build the Windows installer with the Native Host and all pinned runtime dependencies.
+- Produce a separate unpacked Chrome Extension from the exact same stage/commit.
+- Stamp the source commit and extension revision into build metadata.
+- Verify manifest permissions, required runtime files and SHA-256 checksums.
+- Publish a new non-overwriting release directory and print exact paths to the installer and unpacked extension.
+- Fail immediately on any failed prerequisite, test, packaging step or artifact check.
+- Never include local credentials, upstream configs, policies, SSH keys or user data.
+
+### Acceptance
+- Running the BAT from a clean Windows checkout produces a working installer EXE and a loadable unpacked extension.
+- Both artifacts report the same source commit.
+- The installer registers the Native Messaging host; the unpacked extension loads in Chrome with the same extension identity.
+- Existing release folders are preserved.
+- The Windows CI workflow runs the same BAT and uploads the verified release bundle.
+
+Detailed instructions: [BUILD-RELEASE.md](BUILD-RELEASE.md).
+
 ## Suggested delivery order
 
 1. Implement and test auto-follow first; it is a bounded browser-side UX improvement.
 2. Design the project-instructions injection path against the current ChatGPT composer/queue flow before implementing UI or persistence.
 3. Deliver project instructions only with an end-to-end test proving actual model-visible delivery and strict cross-project isolation.
+4. Keep the one-click Windows release builder reproducible and run the same BAT in Windows CI.

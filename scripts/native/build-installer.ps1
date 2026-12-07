@@ -46,6 +46,10 @@ $candidate=[IO.Path]::GetFullPath($OutputFile)+'.'+[guid]::NewGuid().ToString('N
 try {
   & $nodeBuilder (Join-Path $PSScriptRoot 'stage-package.mjs') $repoRoot $stage $nodeDir $gitDir $BuildRoot
   if($LASTEXITCODE){throw 'Package staging failed'}
+  $buildInfo=Get-Content -LiteralPath (Join-Path $stage 'extension/build-info.json') -Raw | ConvertFrom-Json
+  $checksums=Get-Content -LiteralPath (Join-Path $stage 'checksums.json') -Raw | ConvertFrom-Json
+  $extensionChecksums=@{}
+  foreach($property in $checksums.PSObject.Properties){if($property.Name.StartsWith('extension/')){$extensionChecksums[$property.Name.Substring(10)]=$property.Value}}
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   [IO.Compression.ZipFile]::CreateFromDirectory($stage,$zip,[IO.Compression.CompressionLevel]::Optimal,$false)
   $arguments=@('/nologo','/target:winexe','/platform:x64','/optimize+','/main:Setup',"/out:$candidate","/resource:$zip,payload.zip")+($refs|ForEach-Object {"/r:$_"})+$nativeCommon+@((Join-Path $PSScriptRoot 'NativeHost.cs'),(Join-Path $PSScriptRoot 'Setup.cs'))
@@ -57,8 +61,9 @@ try {
   $qaExtension=Join-Path $qaStage 'extension'
   if(Test-Path -LiteralPath $qaExtension){Remove-Item -LiteralPath $qaExtension -Recurse -Force}
   Move-Item -LiteralPath (Join-Path $stage 'extension') -Destination $qaExtension
+  $extensionChecksums | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $qaStage 'extension-checksums.json') -Encoding UTF8
   if([IO.File]::Exists($OutputFile)){[IO.File]::Replace($candidate,$OutputFile,[System.Management.Automation.Language.NullString]::Value)}else{[IO.File]::Move($candidate,$OutputFile)}
-  @{version='1.13.0';stage=$qaStage;installer=$OutputFile;sha256=(Get-FileHash -LiteralPath $OutputFile -Algorithm SHA256).Hash;node=$nodeVersion;git='2.56.1'}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $BuildRoot 'build-result.json') -Encoding UTF8
+  @{version='1.13.0';sourceCommit=$buildInfo.sourceCommit;extensionRevision=$buildInfo.revision;stage=$qaStage;extension=$qaExtension;installer=$OutputFile;installerSha256=(Get-FileHash -LiteralPath $OutputFile -Algorithm SHA256).Hash;nativeHostSha256=(Get-FileHash -LiteralPath (Join-Path $BuildRoot 'GPT-Agent.NativeHost.exe') -Algorithm SHA256).Hash;uninstallerSha256=(Get-FileHash -LiteralPath (Join-Path $BuildRoot 'GPT-Agent.Uninstall.exe') -Algorithm SHA256).Hash;node=$nodeVersion;git='2.56.1'}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $BuildRoot 'build-result.json') -Encoding UTF8
   Get-Item -LiteralPath $OutputFile | Select-Object FullName,Length
 } finally {
   foreach($file in @($zip,$candidate)){if([IO.File]::Exists($file)){[IO.File]::Delete($file)}}

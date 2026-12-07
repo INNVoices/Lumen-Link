@@ -18,6 +18,7 @@ if(process.argv.includes('--source')){
   staged='source';const vendor=path.join(root,'vendor','web-mcp-bridge');
   cpSync(vendor,ext,{recursive:true,filter:file=>{const rel=path.relative(vendor,file).split(path.sep).join('/');if(rel.split('/').some(p=>['server','editor','welcome'].includes(p)))return false;if(rel.startsWith('popup/'))return ['popup/popup.html','popup/gpt-agent.js'].includes(rel);if(rel.startsWith('background/'))return ['background/delivery-outbox.js','background/job-wait.js','background/operation-store.js','background/conversation-store.js','background/lease-watch.js'].includes(rel);if(rel.startsWith('content_scripts/adapters/'))return ['content_scripts/adapters/base_adapter.js','content_scripts/adapters/chatgpt.js'].includes(rel);return rel!=='shared/agent-connection.js';}});
   cpSync(path.join(root,'scripts','native','native-background.js'),path.join(ext,'background','background.js'));
+  cpSync(path.join(root,'scripts','native','project-instructions.js'),path.join(ext,'background','project-instructions.js'));
   writeFileSync(path.join(ext,'background','build-info.js'),'export const revision="source";\n');
   const manifest=JSON.parse(readFileSync(path.join(vendor,'manifest.json'),'utf8'));manifest.permissions=['storage','nativeMessaging','alarms'];manifest.host_permissions=['https://chatgpt.com/*'];writeFileSync(path.join(ext,'manifest.json'),JSON.stringify(manifest,null,2));
   const constants=await import(pathToFileURL(path.join(vendor,'shared','constants.js')).href);
@@ -53,7 +54,7 @@ const shot=(name,opts={})=>page.screenshot({path:path.join(out,name+'.png'),...o
 const host=()=>page.locator('[data-gpt-agent-panel]');
 const inPanel=(fn,...args)=>page.evaluate(([f,a])=>{const r=document.querySelector('[data-gpt-agent-panel]').shadowRoot;return new Function('r','a','return ('+f+')(r,a)')(r,a);},[fn.toString(),args]);
 const signal=()=>page.evaluate(()=>document.querySelector('[data-gpt-agent-panel]')?.dataset.signal);
-const visibleProtocol=()=>page.evaluate(()=>{const w=document.createTreeWalker(document.querySelector('#thread'),NodeFilter.SHOW_TEXT);let o='';for(let n=w.nextNode();n;n=w.nextNode()){const p=n.parentElement;if(p.closest('[data-lumen-hidden]'))continue;if(!p.getClientRects().length)continue;o+=n.nodeValue+'\n';}return (o.match(/GPT_AGENT_CONTEXT|MCP_RESULT|GPT_AGENT_DELIVERY|mcp_call|\[WMB\]|Продолжи исходную задачу/)||[])[0]??null;});
+const visibleProtocol=()=>page.evaluate(()=>{const w=document.createTreeWalker(document.querySelector('#thread'),NodeFilter.SHOW_TEXT);let o='';for(let n=w.nextNode();n;n=w.nextNode()){const p=n.parentElement;if(p.closest('[data-lumen-hidden]'))continue;if(!p.getClientRects().length)continue;o+=n.nodeValue+'\n';}return (o.match(/GPT_AGENT_CONTEXT|LUMEN_PROJECT_CONTEXT|MCP_RESULT|GPT_AGENT_DELIVERY|mcp_call|\[WMB\]|Продолжи исходную задачу/)||[])[0]??null;});
 const typeAndSend=async text=>{await page.click('#prompt-textarea');await page.keyboard.type(text,{delay:2});await page.keyboard.press('Enter');};
 const until=async(fn,ms=20000)=>{const end=Date.now()+ms;while(Date.now()<end){if(await fn())return true;await page.waitForTimeout(150);}return false;};
 const geometry=()=>page.evaluate(()=>{const h=document.querySelector('[data-gpt-agent-panel]'),f=document.querySelector('#composer');const r=h.shadowRoot.querySelector('.bar').getBoundingClientRect(),c=f.getBoundingClientRect(),s=h.shadowRoot.querySelector('.signal').getBoundingClientRect();return {bar:[r.left,r.top,r.right,r.bottom],composer:[c.left,c.top,c.right,c.bottom],signal:[s.left,s.top,s.width,s.height],scrollX:document.documentElement.scrollWidth>innerWidth};});
@@ -77,10 +78,30 @@ check('project chosen: calm Lumen Signal',await until(async()=>(await signal())=
 const g0=await geometry();
 check('signal follows the composer exactly, no geometry change',Math.abs(g0.signal[0]-g0.composer[0])<1&&Math.abs(g0.signal[2]-(g0.composer[2]-g0.composer[0]))<1&&!g0.scrollX,JSON.stringify(g0));
 await shot('02-ready-signal',{clip:{x:300,y:600,width:1140,height:300}});
+await openPanel();
+await P('details[data-disclosure="project-instructions"] > summary').click();
+const projectRule='Работай офлайн. Не запускай игру или cook без отдельного разрешения.';
+await P('details[data-disclosure="project-instructions"] textarea').fill(projectRule);
+await P('[data-focus="project-instructions-save"]').click();
+check('Project Instructions save to the selected workspace',await until(()=>worker.evaluate(async()=>Object.values((await chrome.storage.local.get('lumen_link_project_instructions_v1')).lumen_link_project_instructions_v1??{}).some(v=>v.text==='Работай офлайн. Не запускай игру или cook без отдельного разрешения.')),5000));
+await closePanel();
 await typeAndSend('#work Проверь проект, найди причину ошибки и исправь её.');
 check('typed request gets the Lumen context and starts the agent',await until(async()=>(await signal())==='working'||(await page.locator('[data-lumen-log]').count())>0,15000));
 let protocolSeen=null;for(let i=0;i<30&&!protocolSeen;i++){protocolSeen=await visibleProtocol();await page.waitForTimeout(100);}
 check('no transport text visible while the agent works',!protocolSeen,protocolSeen??'');
+const projectContextProof=await page.evaluate(()=>{const m=[...document.querySelectorAll('[data-message-author-role="user"]')].find(x=>x.textContent.includes('Проверь проект'));return {marker:m?.textContent.includes('[LUMEN_PROJECT_CONTEXT v=1]')??false,rule:m?.textContent.includes('Работай офлайн.')??false};});
+check('manual send carries project instructions into model-visible context without exposing protocol text',projectContextProof.marker&&projectContextProof.rule&&!await visibleProtocol(),JSON.stringify(projectContextProof));
+await openPanel();
+check('auto-follow control is part of the existing Lumen bar',await P('.follow').isVisible());
+await page.waitForTimeout(1000);
+await page.evaluate(()=>{const t=document.querySelector('#transcript');t.dispatchEvent(new WheelEvent('wheel',{deltaY:-180,bubbles:true}));t.scrollTop=0;t.dispatchEvent(new Event('scroll'));});
+check('manual scroll-up pauses conversation auto-follow',await until(async()=>(await P('.follow').getAttribute('aria-pressed'))==='false',3000));
+const pausedScroll=await page.evaluate(()=>{const t=document.querySelector('#transcript');const a=document.createElement('article');a.dataset.turn='assistant';const m=document.createElement('div');m.dataset.messageAuthorRole='assistant';m.dataset.messageId='follow-acceptance';m.textContent='Дополнительный потоковый текст';a.append(m);document.querySelector('#thread').append(a);return t.scrollTop;});
+await page.waitForTimeout(250);
+check('new content does not pull a manually paused reader to the bottom',await page.evaluate(before=>document.querySelector('#transcript').scrollTop===before,pausedScroll));
+await page.evaluate(()=>{const t=document.querySelector('#transcript');t.scrollTop=t.scrollHeight;t.dispatchEvent(new Event('scroll'));});
+check('returning to the bottom resumes auto-follow',await until(async()=>(await P('.follow').getAttribute('aria-pressed'))==='true',3000));
+await closePanel();
 await page.waitForTimeout(600);await shot('03-working');
 // Queue: Enter while the task runs queues once; a second Enter adds nothing; an edited draft is kept.
 await page.locator('#prompt-textarea').click();await page.keyboard.type('Потом обнови README');await page.keyboard.press('Enter');await page.keyboard.press('Enter');
@@ -102,6 +123,7 @@ await P('.queue-head [aria-label="Продолжить очередь"]').click(
 check('queue resume',await until(()=>P('.queue-head').textContent().then(t=>!/пауза/.test(t)),3000));
 check('work log finishes and collapses',await until(async()=>/\d+ действ/.test(await logText()),40000));
 check('queued messages are sent after the task, in order',await until(()=>page.evaluate(()=>{const t=[...document.querySelectorAll('[data-message-author-role=user]')].map(m=>m.textContent);const a=t.findIndex(x=>/Второе поручение/.test(x)),b=t.findIndex(x=>/Потом обнови README/.test(x));return a>=0&&b>a;}),45000));
+check('queued sends also receive the active project instructions',await page.evaluate(()=>{const m=[...document.querySelectorAll('[data-message-author-role="user"]')].find(x=>x.textContent.includes('Потом обнови README'));return Boolean(m&&m.textContent.includes('[LUMEN_PROJECT_CONTEXT v=1]')&&m.textContent.includes('Работай офлайн.'));}));
 check('no transport text after completion',!(await visibleProtocol()),await visibleProtocol()??'');
 // Unknown send outcome: resolved explicitly, never resent by itself.
 await worker.evaluate(async()=>{const all=(await chrome.storage.local.get('lumen_link_conversations_v1')).lumen_link_conversations_v1;const c=Object.values(all).find(x=>x.id.startsWith('t_'));c.queue.push({id:'q_unknownfixture000000',text:'Неясная отправка',state:'unknown',createdAt:Date.now(),updatedAt:Date.now(),error:'тест'});c.paused=true;c.pauseReason='unknown_outcome';await chrome.storage.local.set({lumen_link_conversations_v1:all});});
