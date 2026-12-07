@@ -21,12 +21,14 @@ async function fixture(options={}) {
   const dom=new JSDOM('<!doctype html><html><body></body></html>',{url:'https://chatgpt.com/c/fixture',runScripts:'outside-only',pretendToBeVisual:true});
   const w=dom.window;
   const container=makeScroller(w,options);
-  if (typeof options.savedFollow === 'boolean') w.sessionStorage.setItem('lumen:scroll-follow:v1:c_fixture',options.savedFollow?'1':'0');
+  const conversationId=options.conversationId??'fixture';
+  const storageId=conversationId.startsWith('c_')||conversationId.startsWith('t_')?conversationId:'c_'+conversationId;
+  if (typeof options.savedFollow === 'boolean') w.sessionStorage.setItem('lumen:scroll-follow:v1:'+storageId,options.savedFollow?'1':'0');
   const message=w.document.createElement('article');
   message.dataset.messageAuthorRole='assistant';
   message.textContent='ответ';
   container.append(message);w.document.body.append(container);
-  let current='fixture';
+  let current=conversationId;
   const adapter={conversationId:()=>current,messages:()=>[{role:'assistant',el:message}],watch:()=>()=>{}};
   w.WMB={};
   w.eval(await readFile(source,'utf8'));
@@ -93,7 +95,18 @@ test('controller rebinds after ChatGPT replaces the scroll container and catches
   }finally{f.controller.destroy();f.dom.window.close();}
 });
 
-test('follow control can be paused and resumed without changing browser focus',async()=>{
+
+test('temporary chat follow preference migrates to the permanent conversation id',async()=>{
+  const f=await fixture({conversationId:'t_draft',top:800,savedFollow:false});
+  try{
+    assert.equal(f.controller.following,false);
+    f.setConversation('c_permanent');f.controller.reconcile();
+    assert.equal(f.controller.following,false);
+    assert.equal(f.w.sessionStorage.getItem('lumen:scroll-follow:v1:c_permanent'),'0');
+    assert.equal(f.w.sessionStorage.getItem('lumen:scroll-follow:v1:t_draft'),null);
+  }finally{f.controller.destroy();f.dom.window.close();}
+});
+\ntest('follow control can be paused and resumed without changing browser focus',async()=>{
   const f=await fixture();
   try{
     let focused=0;f.w.focus=()=>{focused++;};
