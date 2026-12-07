@@ -38,9 +38,6 @@ jobs:
         with:
           name: lumen-link-release-${{ github.sha }}
           include-hidden-files: true
-          path: |
-            .packaging/releases/**
-            .harness/run/report.json
-            .packaging/acceptance/after
+          path: .packaging/releases/**
           if-no-files-found: error
           retention-days: 14
