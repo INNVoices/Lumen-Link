@@ -34,6 +34,7 @@ try {
   Invoke-Checked $npm @('ci','--prefix','harness') 'Установка браузерного harness'
   Invoke-Checked $npm @('run','--prefix','harness','browsers') 'Установка Chromium для приёмки'
   Invoke-Checked $npm @('run','--prefix','harness','stage') 'Сборка изолированного Windows Native Host и расширения для E2E'
+  Invoke-Checked $npm @('run','acceptance','--','--source','--no-live') 'Приёмка исходников на синтетической странице ChatGPT'
   Invoke-Checked $npm @('run','--prefix','harness','e2e','--','s1basic','s13workflow') 'Сквозная проверка native messaging и рабочего цикла'
   Invoke-Checked $npm @('run','package:windows') 'Сборка Windows installer и упакованного Native Host'
   Invoke-Checked $npm @('run','acceptance','--','--no-live') 'Приёмка упакованного расширения в изолированном Chromium'
