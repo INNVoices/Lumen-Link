@@ -9,7 +9,11 @@ export const MAX_PROJECT_INSTRUCTIONS = 8000;
 
 export function canonicalProjectIdentity(workspaceRoot) {
   if (typeof workspaceRoot !== 'string' || !workspaceRoot.trim()) return null;
-  let value = workspaceRoot.trim().replace(/\//g, '\\').replace(/\\+$/, '');
+  const input = workspaceRoot.trim().replace(/\//g, '\\');
+  const unc = input.startsWith('\\\\');
+  let value = input.replace(/\\+/g, '\\');
+  if (unc) value = '\\' + value;
+  value = value.replace(/\\+$/, '');
   if (!value) return null;
   return value.toLocaleLowerCase('en-US');
 }
