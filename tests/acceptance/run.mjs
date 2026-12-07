@@ -18,6 +18,7 @@ if(process.argv.includes('--source')){
   staged='source';const vendor=path.join(root,'vendor','web-mcp-bridge');
   cpSync(vendor,ext,{recursive:true,filter:file=>{const rel=path.relative(vendor,file).split(path.sep).join('/');if(rel.split('/').some(p=>['server','editor','welcome'].includes(p)))return false;if(rel.startsWith('popup/'))return ['popup/popup.html','popup/gpt-agent.js'].includes(rel);if(rel.startsWith('background/'))return ['background/delivery-outbox.js','background/job-wait.js','background/operation-store.js','background/conversation-store.js','background/lease-watch.js'].includes(rel);if(rel.startsWith('content_scripts/adapters/'))return ['content_scripts/adapters/base_adapter.js','content_scripts/adapters/chatgpt.js'].includes(rel);return rel!=='shared/agent-connection.js';}});
   cpSync(path.join(root,'scripts','native','native-background.js'),path.join(ext,'background','background.js'));
+  cpSync(path.join(root,'scripts','native','project-instructions.js'),path.join(ext,'background','project-instructions.js'));
   writeFileSync(path.join(ext,'background','build-info.js'),'export const revision="source";\n');
   const manifest=JSON.parse(readFileSync(path.join(vendor,'manifest.json'),'utf8'));manifest.permissions=['storage','nativeMessaging','alarms'];manifest.host_permissions=['https://chatgpt.com/*'];writeFileSync(path.join(ext,'manifest.json'),JSON.stringify(manifest,null,2));
   const constants=await import(pathToFileURL(path.join(vendor,'shared','constants.js')).href);
