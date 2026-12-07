@@ -7,7 +7,7 @@ const base=new URL('../vendor/web-mcp-bridge/',import.meta.url);
 async function fixture(){
  const dom=new JSDOM('<!doctype html><html><body><main></main><form><textarea id="prompt-textarea"></textarea></form></body></html>',{url:'https://chatgpt.com/c/fixture',runScripts:'outside-only',pretendToBeVisual:true});
  dom.window.chrome={runtime:{id:'fixture',async sendMessage(){return {ok:true};}}};
- for(const file of ['shared/i18n.js','content_scripts/utils.js','content_scripts/mcp_parser.js','content_scripts/prompt_builder.js','content_scripts/tool_catalog.js','content_scripts/agent-protocol.js','content_scripts/lumen-ui.js','content_scripts/ui_widget.js','content_scripts/adapters/base_adapter.js','content_scripts/adapters/chatgpt.js','content_scripts/work-log.js'])dom.window.eval(await readFile(new URL(file,base),'utf8'));
+ for(const file of ['shared/i18n.js','content_scripts/utils.js','content_scripts/mcp_parser.js','content_scripts/prompt_builder.js','content_scripts/tool_catalog.js','content_scripts/agent-protocol.js','content_scripts/lumen-ui.js','content_scripts/scroll-follow.js','content_scripts/ui_widget.js','content_scripts/adapters/base_adapter.js','content_scripts/adapters/chatgpt.js','content_scripts/work-log.js'])dom.window.eval(await readFile(new URL(file,base),'utf8'));
  return dom;
 }
 const tools=[{server:'gpt_agent',name:'workspace_info',description:'Project metadata',inputSchema:{type:'object',properties:{}}}];
@@ -43,7 +43,77 @@ test('Chat DOM: user request readable, context and results folded, call shown as
  }finally{log?.destroy();w.close();}
 });
 
-test('Ordinary JSON, code and an explained example stay visible and are not operations',async()=>{
+
+test('Project instructions are folded with the existing injected context while the user request stays visible',async()=>{
+ const dom=await fixture();const {window:w}=dom;let log;
+ try{
+  const project=w.WMB.buildProjectContext('Работай офлайн. Не запускай игру.');
+  const toolsPrompt=w.WMB.buildSystemPrompt(tools);
+  const user=message(w,'user','Проведи аудит\\n\\n'+project+'\\n\\n'+toolsPrompt,{id:'u-project'});
+  assert.equal(w.WMB.protocol.classifyUser(w.WMB.findAdapter('chatgpt.com').extractText(user.msg)).userText,'Проведи аудит');
+  assert.equal(w.WMB.hasAgentContext(tools),true);
+  log=workLog(w);await wait(w);
+  assert.equal(user.msg.querySelector('[data-lumen-context] [data-text]').textContent,'Проведи аудит');
+  assert.equal(user.msg.querySelector('[data-lumen-context] [data-raw]').textContent.includes('Работай офлайн.'),true);
+  assert.equal(user.content.hasAttribute('data-lumen-hidden'),true);
+ }finally{log?.destroy();w.close();}
+});
+
+test('Panel integrates auto-follow and project instructions into the existing Lumen controls',async()=>{
+ const dom=await fixture();const {window:w}=dom;let toggles=0,saved=[];
+ try{
+  const widget=new w.WMB.Widget({
+   onToggleFollow:()=>{toggles++;},
+   onSaveProjectInstructions:async text=>{saved.push(text);return {ok:true,projectInstructions:{text,updatedAt:Date.now(),hasInstructions:Boolean(text.trim())}};}
+  });
+  widget.update({
+   bridge:{online:true,launcherOnline:true,workspaceRoot:'C:\\\\Projects\\\\L2UE5.8'},
+   bridgeEnabled:true,
+   scrollFollow:{available:true,following:true,atBottom:true},
+   projectInstructions:{text:'Работай офлайн.',updatedAt:1,hasInstructions:true}
+  });
+  const follow=widget.shadow.querySelector('.follow');
+  assert.equal(follow.getAttribute('aria-pressed'),'true');
+  follow.click();assert.equal(toggles,1);
+  widget.disclosures.add('project-instructions');widget.render();
+  const details=widget.shadow.querySelector('details[data-disclosure="project-instructions"]');
+  assert.ok(details);
+  const editor=details.querySelector('textarea[aria-label="Инструкции проекта"]');
+  assert.ok(editor);
+  assert.equal(editor.value,'Работай офлайн.');
+  editor.value='Работай офлайн.\\nНе запускай cook.';editor.dispatchEvent(new w.Event('input',{bubbles:true}));
+  const save=details.querySelector('[data-focus="project-instructions-save"]');
+  assert.equal(save.disabled,false);
+  save.click();await wait(w,20);
+  assert.equal(saved[0],'Работай офлайн.\\nНе запускай cook.');
+  assert.equal(widget.projectInstructionsDirty,false);
+  const clear=widget.shadow.querySelector('[data-focus="project-instructions-clear"]');
+  clear.click();await wait(w,20);
+  assert.equal(saved[1],'');
+  assert.equal(widget.model.projectInstructions.hasInstructions,false);
+  widget.destroy();
+ }finally{w.close();}
+});
+
+test('Scroll follow is loaded as a first-class page controller and reports its per-chat state',async()=>{
+ const dom=await fixture();const {window:w}=dom;
+ try{
+  assert.equal(typeof w.WMB.ScrollFollow,'function');
+  const main=w.document.querySelector('main');
+  main.style.overflowY='auto';
+  Object.defineProperties(main,{clientHeight:{value:300},scrollHeight:{value:900},scrollTop:{value:600,writable:true},getBoundingClientRect:{value:()=>({height:300,top:100,bottom:400,left:0,right:800})}});
+  const msg=message(w,'assistant','Ответ',{id:'follow-a'});
+  const adapter={conversationId:()=> 'fixture',messages:()=>[{role:'assistant',el:msg.msg}],watch:()=>()=>{}};
+  let state;
+  const controller=new w.WMB.ScrollFollow(adapter,{onChange:value=>{state=value;}});
+  assert.equal(controller.following,true);
+  assert.equal(state.available,true);
+  controller.setFollowing(false);
+  assert.equal(state.following,false);
+  controller.destroy();
+ }finally{w.close();}
+});
+\ntest('Ordinary JSON, code and an explained example stay visible and are not operations',async()=>{
  const dom=await fixture();const {window:w}=dom;let log;
  try{
   message(w,'user','Покажи пример конфигурации',{id:'u1'});
