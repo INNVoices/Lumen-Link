@@ -143,9 +143,9 @@ export async function queueOperationResult(entry){
   await patchOp(entry.id,op=>{op.delivery=op.delivery??'ready';if(!op.summary)op.summary={text:clip(entry.payload?.result?.text)};});
   return saved;
 }
-export async function claimDelivery(id){const r=await claimResult(id);if(r.ok)await patchOp(id,op=>{op.delivery='sending';});return r;}
-export async function deliveryState(id,state){const r=await updateResult(id,state);await patchOp(id,op=>{op.delivery=state==='sending'?'sending':state==='unknown'?'unknown':'ready';});return r;}
-export async function ackDelivery(id){const r=await ackResult(id);await patchOp(id,op=>{op.delivery='delivered';op.deliveredAt=Date.now();});return r;}
+export async function claimDelivery(id){const r=await claimResult(id);if(r.ok)await patchOp(id,op=>{if(op.delivery!=='delivered')op.delivery='sending';});return r;}
+export async function deliveryState(id,state){const r=await updateResult(id,state);await patchOp(id,op=>{if(op.delivery!=='delivered')op.delivery=state==='sending'?'sending':state==='unknown'?'unknown':'ready';});return r;}
+export async function ackDelivery(id){const r=await ackResult(id);await patchOp(id,op=>{op.delivery='delivered';op.deliveredAt??=Date.now();});return r;}
 
 /**
  * Operations by id or chat. A new page of a tab cancels the approvals left by its previous page:

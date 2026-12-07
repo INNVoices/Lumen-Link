@@ -66,7 +66,9 @@ async function readOwnerJson(file){try{const value=JSON.parse((await readFile(fi
 const LIMIT_KEYS=['maxCommandMs','maxOutputBytes','maxConcurrentJobs','maxQueuedJobs','readMaxBytes','searchMaxFiles','maxSearchBytes'];
 async function buildConfig(root){
  const commands={node:process.execPath};
- for(const name of ['python','npm','pnpm','dotnet','cmake','ninja','cargo','rustc']){const found=await executable(name);if(found)commands[name]=found;}
+ const names=['python','npm','pnpm','dotnet','cmake','ninja','cargo','rustc'];
+ const found=await Promise.all(names.map(executable));
+ names.forEach((name,index)=>{if(found[index])commands[name]=found[index];});
  const remote=await readOwnerJson(upstreamsFile),limits=await readOwnerJson(limitsFile);
  // Builds of a large project take longer than the generic 10 minutes; output keeps head and tail (1 MiB).
  const config={profile:'chatgpt-business',workspaceRoot:root,allowGitCommit:true,allowGitNetwork:true,commandAllowlist:commands,maxCommandMs:3*3600_000,maxOutputBytes:1024*1024,
@@ -86,7 +88,7 @@ async function validateRoot(root){
  * One MCP child per project, started lazily, initialized by the agent itself and reused by every chat bound to it.
  * Concurrent first calls share one start: the entry is registered before anything is awaited.
  */
-const starting=new Map();let executorStarts=0;
+const starting=new Map();let executorStarts=0,reservedSlots=0;
 function executor(root){
  const ex=executors.get(root);
  // An executor started with older settings is replaced as soon as it is idle.
@@ -96,26 +98,34 @@ function executor(root){
  return starting.get(root);
 }
 async function startExecutor(root){
- let ex;executorStarts++;
- if(executors.size>=MAX_EXECUTORS){
-  const idle=[...executors.entries()].filter(([,e])=>!e.pending.size&&Date.now()-e.lastUsed>10*60_000).sort((a,b)=>a[1].lastUsed-b[1].lastUsed)[0];
-  if(!idle)throw Object.assign(Error('Открыто слишком много проектов одновременно. Дождитесь завершения работы в других чатах.'),{code:CONFLICT});
-  stopExecutor(idle[0]);
+ // Reserve a slot before configuration I/O: concurrent first calls for different roots share the same limit.
+ if(executors.size+reservedSlots>=MAX_EXECUTORS){
+  const candidates=[...executors.values()].sort((a,b)=>a.lastUsed-b.lastUsed);
+  for(const idle of candidates){
+   if(Date.now()-idle.lastUsed>10*60_000&&await executorIdle(idle)&&canStop(idle)&&Date.now()-idle.lastUsed>10*60_000)stopExecutor(idle.root);
+   if(executors.size+reservedSlots<MAX_EXECUTORS)break;
+  }
+  if(executors.size+reservedSlots>=MAX_EXECUTORS)throw Object.assign(Error('Открыто слишком много проектов одновременно. Дождитесь завершения работы в других чатах.'),{code:CONFLICT});
  }
- const configFile=path.join(data,'executors',createHash('sha256').update(root.toLowerCase()).digest('hex').slice(0,16)+'.json');
- await mkdir(path.dirname(configFile),{recursive:true});await atomicWrite(configFile,await buildConfig(root));
- const child=spawn(process.execPath,[path.join(app,'dist/cli.js'),'--config',configFile],{cwd:app,windowsHide:true,stdio:['pipe','pipe','pipe'],env:process.env});
- ex={root,child,pending:new Map(),internal:new Map(),lastUsed:Date.now(),tools:[]};
- executors.set(root,ex);
+ reservedSlots++;
+ let child,ex;
+ try{
+  const configFile=path.join(data,'executors',createHash('sha256').update(root.toLowerCase()).digest('hex').slice(0,16)+'.json');
+  await mkdir(path.dirname(configFile),{recursive:true});await atomicWrite(configFile,await buildConfig(root));
+  child=spawn(process.execPath,[path.join(app,'dist/cli.js'),'--config',configFile],{cwd:app,windowsHide:true,stdio:['pipe','pipe','pipe'],env:process.env});
+  ex={root,child,pending:new Map(),internal:new Map(),activeJobs:new Set(),lastUsed:Date.now(),tools:[]};
+  executors.set(root,ex);executorStarts++;
+ }finally{reservedSlots--;}
  const lines=createInterface({input:child.stdout});
  lines.on('line',line=>{let packet;try{packet=JSON.parse(line);}catch{return;}
   if(packet.id!=null&&ex.internal.has(packet.id)){const w=ex.internal.get(packet.id);ex.internal.delete(packet.id);packet.error?w.reject(Error(packet.error.message)):w.resolve(packet.result);return;}
-  if(packet.id!=null&&ex.pending.has(packet.id)){const call=ex.pending.get(packet.id);ex.pending.delete(packet.id);rememberJob(packet.result,root,call.conversation);send({...packet,id:call.outer});if(ex.stale&&!ex.pending.size)void retireStale().catch(()=>{});}
+  if(packet.id!=null&&ex.pending.has(packet.id)){const call=ex.pending.get(packet.id);ex.pending.delete(packet.id);if(call.name==='run_job'||JOB_TOOLS.has(call.name))rememberJob(packet.result,ex,call);send({...packet,id:call.outer});if(ex.stale&&!ex.pending.size)void retireStale().catch(()=>{});}
  });
  child.stderr.on('data',()=>{}); // stdout is protocol-only; no unbounded log accumulation.
  const fail=message=>{for(const call of ex.pending.values())error(call.outer,message);ex.pending.clear();for(const w of ex.internal.values())w.reject(Error(message));ex.internal.clear();};
+ child.stdin.on('error',e=>fail(e.message));
  child.on('error',e=>fail(e.message));
- child.on('exit',()=>{if(executors.get(root)===ex)executors.delete(root);fail('Локальный исполнитель завершился. Исход операции проверьте перед повтором.');});
+ child.on('close',()=>{if(executors.get(root)===ex)executors.delete(root);fail('Локальный исполнитель завершился. Исход операции проверьте перед повтором.');});
  let next=0;
  ex.call=(method,params)=>new Promise((resolve,reject)=>{const id='lumen-'+(++next);ex.internal.set(id,{resolve,reject});child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');});
  ex.ready=(async()=>{
@@ -127,24 +137,26 @@ async function startExecutor(root){
  return ex;
 }
 function stopExecutor(root){const ex=executors.get(root);if(!ex)return;executors.delete(root);try{ex.child.stdin.end();ex.child.kill();}catch{}}
-// Operations validated at start → their project. Their follow-up calls (local job_wait of the same operation) reach
-// the original executor even after the chat switched projects. New operations are always checked against the binding.
-const startedOps=new Map();
-const OP=/^op_[a-z0-9_]{4,80}$/;
-function rememberOperation(id,root){if(!OP.test(String(id??'')))return;startedOps.set(id,root);if(startedOps.size>2000)startedOps.delete(startedOps.keys().next().value);}
 // Jobs belong to the executor that started them, for the chat that started them: job_wait/status/result/cancel
 // reach it even after the chat changed projects or the local wait budget ended.
 const jobOwners=new Map();
 const JOB_TOOLS=new Set(['job_wait','job_status','job_result','job_cancel']);
-function rememberJob(result,root,conversation){
- if(!conversation)return;
+function rememberJob(result,ex,call){
+ if(!call.conversation||result?.isError||(call.name!=='run_job'&&!JOB_TOOLS.has(call.name)))return;
  let job;try{job=JSON.parse(result?.content?.find(c=>c.type==='text')?.text??'');}catch{return;}
  if(typeof job?.jobId!=='string'||!/^[0-9a-f-]{36}$/i.test(job.jobId))return;
- jobOwners.set(job.jobId,{root,conversation});if(jobOwners.size>2000)jobOwners.delete(jobOwners.keys().next().value);
+ if(['completed','failed','cancelled'].includes(job.state))ex.activeJobs.delete(job.jobId);
+ if(call.name!=='run_job')return;
+ if(['queued','running'].includes(job.state))ex.activeJobs.add(job.jobId);
+ jobOwners.set(job.jobId,{root:ex.root,conversation:call.conversation});
+ if(jobOwners.size>2000){
+  for(const [id,owner] of jobOwners)if(!executors.get(owner.root)?.activeJobs.has(id)){jobOwners.delete(id);break;}
+ }
 }
 let outerSeq=0;
 function forward(ex,packet,conversation=null){
- const inner='c'+(++outerSeq);ex.pending.set(inner,{outer:packet.id,conversation});ex.lastUsed=Date.now();
+ if(executors.get(ex.root)!==ex||!ex.child.stdin.writable)return error(packet.id,'Исполнитель уже закрыт. Операция не выполнялась.',CONFLICT);
+ const inner='c'+(++outerSeq);ex.pending.set(inner,{outer:packet.id,conversation,name:packet.params?.name});ex.lastUsed=Date.now();
  const {_lumen,...params}=packet.params??{};
  ex.child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:inner,method:packet.method,params})+'\n');
 }
@@ -168,6 +180,7 @@ async function receive(packet){
   // A new chat gets its permanent id: its temporary context moves once; an existing permanent binding wins.
   const from=String(packet.params?.from??''),to=conversationOf({_lumen:{conversation:packet.params?.to}});
   if(!/^[A-Za-z0-9_:.-]{1,120}$/.test(from))throw Error('Invalid conversation id');
+  if(from===to)return reply({ok:true,workspaceRoot:rootOf(to),conversation:to});
   if(bindings[from]&&!bindings[to])bindings[to]={...bindings[from],updatedAt:Date.now()};
   delete bindings[from];aliases.set(from,to);await saveBindings();sessions.rename(from,to);
   notify('lumen/conversation_changed',{conversation:to,workspaceRoot:rootOf(to),renamedFrom:from});
@@ -192,14 +205,14 @@ async function receive(packet){
   const ex=await executor(root);return reply({tools:[...ex.tools,...sessionTools()],workspaceRoot:root});
  }
  case 'tools/call':{
-  const operationId=packet.params?._lumen?.operationId,owner=startedOps.get(operationId);
-  if(owner&&!isSessionTool(packet.params?.name))return forward(await executor(owner),packet,conversation);
   // A job belongs to the chat that started it: its id is checked here, before any executor sees the call, so two
   // chats of the same project never reach each other's jobs.
   if(JOB_TOOLS.has(packet.params?.name)){
    const job=jobOwners.get(String(packet.params?.arguments?.jobId??''));
-   if(!job||job.conversation!==conversation)return error(packet.id,'Команда с таким jobId не найдена в этом чате. Операция не выполнялась.',CONFLICT);
-   rememberOperation(operationId,job.root);return forward(await executor(job.root),packet,conversation);
+   if(!job||(aliases.get(job.conversation)??job.conversation)!==conversation)return error(packet.id,'Команда с таким jobId не найдена в этом чате. Операция не выполнялась.',CONFLICT);
+   const owner=executors.get(job.root);
+   if(!owner)return error(packet.id,'Исполнитель этой команды уже закрыт. Операция не выполнялась.',CONFLICT);
+   return forward(owner,packet,conversation);
   }
   const root=rootOf(conversation),expected=packet.params?._lumen?.workspaceRoot;
   if(!root)return error(packet.id,'У этого чата не выбран проект. Операция не выполнялась.',CONFLICT);
@@ -210,7 +223,7 @@ async function receive(packet){
    try{return reply(await callSessionTool(sessions,{conversation,workspaceRoot:root},name,packet.params?.arguments??{}));}
    catch(e){return reply({content:[{type:'text',text:e.message}],isError:true});}
   }
-  const ex=await executor(root);rememberOperation(operationId,root);
+  const ex=await executor(root);
   return forward(ex,packet,conversation);
  }
  case 'notifications/cancelled':for(const ex of executors.values())ex.child.stdin.write(JSON.stringify(packet)+'\n');return;
@@ -223,13 +236,22 @@ async function receive(packet){
 const POLICY_DEFAULT=()=>({terminal:{enabled:false},ssh:{enabled:false,profiles:{}}});
 let settingsSig=null,reloadTimer=null;
 async function settingsSignature(){const read=f=>readOwnerJson(f).catch(e=>String(e.message));return JSON.stringify([await read(upstreamsFile),await read(limitsFile)]);}
+function canStop(ex){return executors.get(ex.root)===ex&&!starting.has(ex.root)&&!ex.pending.size&&!ex.internal.size&&!ex.activeJobs.size;}
 async function executorIdle(ex){
- if(ex.pending.size)return false;
- const jobs=[...jobOwners].filter(([,owner])=>owner.root===ex.root).slice(-50);
- for(const [jobId] of jobs){try{const r=await ex.call('tools/call',{name:'job_status',arguments:{jobId}});const s=JSON.parse(r?.content?.find(c=>c.type==='text')?.text??'{}');if(['queued','running'].includes(s.state))return false;}catch{/* gone */}}
- return !ex.pending.size;
+ if(starting.has(ex.root)||ex.pending.size||ex.internal.size)return false;
+ for(const jobId of ex.activeJobs){
+  try{
+   const result=await ex.call('tools/call',{name:'job_status',arguments:{jobId}});
+   const text=result?.content?.find(c=>c.type==='text')?.text;
+   if(result?.isError){
+    if(text!==`Unknown job id: ${jobId}`)return false;
+   }else if(!['completed','failed','cancelled'].includes(JSON.parse(text).state))return false;
+   ex.activeJobs.delete(jobId);
+  }catch{return false;}
+ }
+ return canStop(ex);
 }
-async function retireStale(){for(const ex of [...executors.values()])if(ex.stale&&executors.get(ex.root)===ex&&await executorIdle(ex)&&executors.get(ex.root)===ex)stopExecutor(ex.root);}
+async function retireStale(){for(const ex of [...executors.values()])if(ex.stale&&await executorIdle(ex)&&canStop(ex))stopExecutor(ex.root);}
 async function reloadSettings(){
  try{policy={...POLICY_DEFAULT(),...JSON.parse((await readFile(policyFile,'utf8')).replace(/^﻿/,''))};}
  catch(e){if(e.code==='ENOENT')policy=POLICY_DEFAULT();/* a half-written file keeps the previous policy */}

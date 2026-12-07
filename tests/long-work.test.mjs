@@ -81,7 +81,9 @@ test('stdio upstream: fixed absolute command, no shells, no tokenKey', async (t)
   const config = loadConfig(write({name: 'agent_bridge', transport: 'stdio', command: process.execPath, args: ['-e', ''], readOnlyTools: ['bridge_status'], writeTools: ['claim_task']}));
   assert.deepEqual([config.upstreams[0].transport, config.upstreams[0].command, config.upstreams[0].args], ['stdio', process.execPath, ['-e', '']]);
   assert.throws(() => loadConfig(write({name: 'bb', transport: 'stdio', command: 'ssh'})), /absolute command/);
-  assert.throws(() => loadConfig(write({name: 'bb', transport: 'stdio', command: path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe')})), /shells/);
+  const forbiddenShell = path.join(dir, 'cmd.exe');
+  writeFileSync(forbiddenShell, 'fixture'); // validateUpstreams checks existence before checking the executable name.
+  assert.throws(() => loadConfig(write({name: 'bb', transport: 'stdio', command: forbiddenShell})), /shells/);
   assert.throws(() => loadConfig(write({name: 'bb', transport: 'stdio', command: process.execPath, tokenKey: 'x1'})), /tokenKey/);
 });
 
@@ -101,6 +103,58 @@ test('stdio upstream: tools are listed and classified; a dropped process is reop
   assert.equal(registry.isConnected('agent_bridge'), false);
   assert.match((await registry.callTool('agent_bridge', 'bridge_status', {})).content[0].text, /"ok":true/);
   await registry.closeAll();
+});
+
+test('Agent Bridge shares concurrent cold starts and restores a confirmed registration on a new transport', async (t) => {
+  const {McpUpstreamRegistry} = await import('../dist/upstreams/mcp-registry.js');
+  const {mkdtemp, writeFile, readFile, rm} = await import('node:fs/promises');
+  const {tmpdir} = await import('node:os');
+  const dir = await mkdtemp(path.join(tmpdir(), 'lumen-registration-'));
+  const log = path.join(dir, 'calls.log'), control = path.join(dir, 'fault.json');
+  const registry = new McpUpstreamRegistry([{name:'agent_bridge', transport:'stdio', command:process.execPath,
+    args:[path.join(root, 'tests', 'bridge-mock.mjs'), log, '360', control], readOnlyTools:['bridge_status','next_tasks'],
+    writeTools:['register_agent','send_message']}], {get: () => undefined});
+  t.after(async () => { await registry.closeAll(); await rm(dir, {recursive:true, force:true}); });
+  const rows = async () => (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+  const fault = (tool, action, message) => writeFile(control, JSON.stringify({tool, action, message}));
+  const call = (tool, args, mode) => registry.callTool('agent_bridge', tool, args, mode);
+  const registration = {agent_id:'INNVoices-GPT', display_name:'INNVoices-GPT', client:'test', branch:'main', repo:'fixture'};
+  const send = body => call('send_message', {to:'fixture',body}, 'write');
+  await Promise.all(Array.from({length:4}, () => call('bridge_status', {}, 'read')));
+  assert.equal(new Set((await rows()).map(row => row.pid)).size, 1, 'one stdio process across parallel first calls');
+  assert.ok((await send('before registration')).isError);
+  await call('register_agent', registration, 'write');
+  assert.ok(!(await send('healthy')).isError);
+
+  await fault('send_message', 'lose-reply');
+  await assert.rejects(send('ambiguous'));
+  assert.equal((await rows()).filter(r => r.args.body === 'ambiguous').length, 1, 'lost reply after execution is never replayed');
+  const beforeReads = (await rows()).length;
+  assert.ok((await call('next_tasks', {}, 'read')).isError);
+  await registry.listTools('agent_bridge');
+  assert.deepEqual((await rows()).slice(beforeReads).map(r => r.name), ['next_tasks'], 'read and discovery never write');
+  const beforeReconnect = (await rows()).length;
+  await Promise.all([send('reconnected-1'), send('reconnected-2')]);
+  const reconnect = (await rows()).slice(beforeReconnect);
+  assert.deepEqual(reconnect.map(r => r.name), ['register_agent','send_message','send_message']);
+  assert.deepEqual(reconnect[0].args, registration);
+
+  const beforeReset = (await rows()).length;
+  await fault('send_message', 'forget');
+  assert.ok(!(await send('reset-in-place')).isError);
+  assert.deepEqual((await rows()).slice(beforeReset).map(r => r.name), ['send_message','register_agent','send_message']);
+  const beforeOtherError = (await rows()).length;
+  await fault('send_message', 'error', 'Remote failure after execution: Call register_agent before using coordination tools');
+  assert.ok((await send('other failure')).isError);
+  assert.deepEqual((await rows()).slice(beforeOtherError).map(r => r.name), ['send_message']);
+
+  await registry.closeAll();
+  const afterClose = (await rows()).length;
+  assert.ok((await send('explicit close')).isError);
+  await fault('register_agent', 'unconfirmed');
+  await call('register_agent', registration, 'write');
+  assert.ok((await send('unconfirmed registration')).isError);
+  assert.deepEqual((await rows()).slice(afterClose).map(r => r.name), ['send_message','register_agent','send_message']);
 });
 
 test('lease warning: lease facts from claim/renew results, nothing from refusals', async () => {

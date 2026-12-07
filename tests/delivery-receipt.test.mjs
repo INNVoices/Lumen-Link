@@ -34,6 +34,29 @@ test('receipt in composer, script or unrelated id never confirms delivery',async
   assert.equal(w.WMB.deliveryReceipt('actual'),true);assert.equal(w.WMB.deliveryReceipt('private'),false);
  }finally{w.close();}
 });
+
+test('a posted receipt finishes delivery while React still shows the result in the composer',async()=>{
+ const dom=await setup();const w=dom.window;
+ try{
+  const adapter=w.WMB.findAdapter('chatgpt.com'),input=w.document.querySelector('textarea');
+  const text='[MCP_RESULT server="g" tool="apply_changes" status="ok"]\n[GPT_AGENT_DELIVERY:fixture-lag]\n{}\n[/MCP_RESULT]';
+  let attempts=0;
+  w.WMB.dom.setText=async(el,value)=>{el.value=value;return true;};
+  w.WMB.sleep=async()=>{throw Error('Retry after the receipt was already visible');};
+  adapter.submit=async()=>{
+   attempts+=1;
+   const bubble=w.document.createElement('div');bubble.dataset.messageAuthorRole='user';bubble.textContent=input.value;
+   w.document.querySelector('main').append(bubble);
+   return true;
+  };
+  assert.equal((await adapter.sendToolResult(text,{deliveryId:'fixture-lag'})).ok,true);
+  assert.equal(input.value,'','An accepted result no longer blocks the next delivery');
+  input.value='Новый черновик';
+  assert.equal((await adapter.sendToolResult(text,{deliveryId:'fixture-lag'})).ok,true);
+  assert.equal(input.value,'Новый черновик');
+  assert.equal(attempts,1);
+ }finally{w.close();}
+});
 test('transport text is never displayed in the composer; a user draft is never masked',async()=>{
  const dom=await setup();const w=dom.window;
  try{
@@ -45,5 +68,18 @@ test('transport text is never displayed in the composer; a user draft is never m
   assert.equal(input.hasAttribute('data-lumen-transport'),false,'Mask is removed after sending');
   input.value='черновик пользователя';const deferred=await adapter.sendToolResult('x');
   assert.equal(deferred.deferred,true);assert.equal(input.hasAttribute('data-lumen-transport'),false,'A draft stays visible');
+ }finally{w.close();}
+});
+
+test('an edit during the contenteditable cleanup survives the delayed fallback',async()=>{
+ const dom=await setup();const w=dom.window;
+ try{
+  const field=w.document.createElement('div');
+  field.setAttribute('contenteditable','true');field.textContent='accepted result';
+  w.document.body.append(field);
+  w.document.execCommand=()=>true;
+  w.WMB.sleep=async()=>{field.textContent='my new draft';};
+  assert.equal(await w.WMB.dom.clear(field,'accepted result'),false);
+  assert.equal(field.textContent,'my new draft');
  }finally{w.close();}
 });

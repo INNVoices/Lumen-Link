@@ -71,9 +71,9 @@ const scripts={
  work:[{text:'Начну с изучения исходников и проверки состояния проекта.',call:{name:'project_snapshot',args:{path:'.'}}},{call:{name:'workspace_read_file',args:{path:'src/parser.ts'}}},{call:{name:'workspace_read_file',args:{path:'src/lexer.ts'}}},{call:{name:'workspace_search',args:{query:'emptyLine'}}},{call:{name:'git_status',args:{}}},{call:{name:'run_job',args:{program:'npm',args:['test']}}},{text:'Тесты проходят: 42 из 42. Ошибок в парсере не найдено, изменения не нужны.'}],
  fail:[{text:'Запущу сборку.',call:{name:'run_job',args:{program:'npm',args:['run','build']}}},{text:'Сборка завершилась с ошибкой: в src/parser.ts, строка 48, не учитывается пустая строка. Готов исправить.'}],
  approval:[{text:'Подготовлю правку и попрошу подтверждение на запись.',call:{name:'prepare_changes',args:{changes:[{path:'src/parser.ts',content:'…'}]}}},{call:{name:'apply_changes',args:{changeSetId:'5d1c0b8e-0000-4000-8000-000000000000'}}},{text:'Исправил разбор пустых строк в src/parser.ts.'}],
- terminal:[{text:'Открою терминал проекта.',call:{name:'terminal_open',args:{}}},{call:{name:'terminal_run',args:{sessionId:'$session',command:'npm run watch',waitMs:500}}},{text:'Терминал открыт, сборка в режиме наблюдения запущена.'}],
+ terminal:[{text:'Открою терминал проекта.',call:{name:'terminal_open',args:{}}},{call:{name:'terminal_run',args:{sessionId:'$session',command:'npm run watch',waitMode:'return',waitMs:500}}},{text:'Терминал открыт, сборка в режиме наблюдения запущена.'}],
  ssh:[{text:'Подключусь к тестовому серверу.',call:{name:'ssh_connect',args:{profile:'lab'}}},{call:{name:'ssh_run',args:{sessionId:'$session',command:'uptime'}}},{text:'Сервер lab работает 12 дней.'}],
- sleep:[{text:'Запущу долгое ожидание в терминале.',call:{name:'terminal_run',args:{sessionId:'$session',command:'Start-Sleep -Seconds 600',waitMs:300}}},{text:'Ожидание запущено.'}],
+ sleep:[{text:'Запущу долгое ожидание в терминале.',call:{name:'terminal_run',args:{sessionId:'$session',command:'Start-Sleep -Seconds 600',waitMode:'return',waitMs:300}}},{text:'Ожидание запущено.'}],
  plain:[{text:'Готово. Это обычный ответ без инструментов.'}],
 };
 let script=null,step=0,lastSession=sessionStorage.getItem('stand-session');

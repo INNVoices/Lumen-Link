@@ -22,6 +22,12 @@ test('an operation id runs once across tabs and reloads; the result is in the ou
  assert.equal(saved.state,'done');assert.equal(saved.summary.exitCode,1);assert.equal(saved.delivery,'ready');
  await store.claimDelivery('op_once_1');await store.ackDelivery('op_once_1');
  assert.equal((await store.listOperations({ids:['op_once_1']})).operations[0].delivery,'delivered','Execution and delivery are tracked separately');
+ const deliveredAt=(await store.listOperations({ids:['op_once_1']})).operations[0].deliveredAt;
+ await new Promise(resolve=>setTimeout(resolve,10));
+ await store.ackDelivery('op_once_1');await store.deliveryState('op_once_1','unknown');
+ const final=(await store.listOperations({ids:['op_once_1']})).operations[0];
+ assert.equal(final.delivery,'delivered','A late timeout cannot undo a receipt');
+ assert.equal(final.deliveredAt,deliveredAt,'Another tab acknowledging the same bubble preserves the first timestamp');
 });
 
 test('a definitely unsent call may be retried under the same id; an unknown outcome is never retried',async()=>{

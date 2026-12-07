@@ -11,7 +11,7 @@ interface ParsedHunk {
 }
 
 function parseHunks(patchText: string): ParsedHunk[] {
-  const rawLines = normalizeEol(patchText.trim()).split("\n");
+  const rawLines = normalizeEol(patchText).trimStart().replace(/\n+$/, "").split("\n");
   const hunks: ParsedHunk[] = [];
   let index = 0;
   while (index < rawLines.length) {
@@ -100,11 +100,11 @@ function parseHeaderPath(line: string): string {
 function stripGitPrefix(value: string): string { return value.replace(/^[ab]\//, ""); }
 
 export function parseMultiFilePatch(patchText: string, baseDir: string): PatchOperation[] {
-  const normalized = normalizeEol(patchText.trim());
+  const normalized = normalizeEol(patchText).trimStart().replace(/\n+$/, "");
   const operations: PatchOperation[] = [];
   if (!normalized) throw new Error("Patch cannot be empty");
 
-  if (normalized.includes("*** Begin Patch") || normalized.includes("*** Update File:") || normalized.includes("*** Add File:") || normalized.includes("*** Delete File:")) {
+  if (/^\*\*\* (?:Begin Patch$|(?:Update|Add|Delete) File:)/m.test(normalized)) {
     const lines = normalized.split("\n");
     let current: PatchOperation | null = null;
     const chunk: string[] = [];
@@ -132,7 +132,7 @@ export function parseMultiFilePatch(patchText: string, baseDir: string): PatchOp
 
   const blocks = normalized.split(/\n(?=---\s)/);
   for (const block of blocks) {
-    const lines = block.trim().split("\n");
+    const lines = block.split("\n");
     if (!lines[0]?.startsWith("---") || !lines[1]?.startsWith("+++")) continue;
     const oldPath = stripGitPrefix(parseHeaderPath(lines[0]));
     const newPath = stripGitPrefix(parseHeaderPath(lines[1]));

@@ -56,15 +56,42 @@ if (!client.includes("chrome.runtime.connectNative('com.innvoices.gpt_agent')"))
 // ── Relay: Chrome's role — start the host with the extension origin, frame JSON with a 4-byte length ──
 const relay = new WebSocketServer({host: '127.0.0.1', port: 0});
 const hosts = [];
+// Round trips from writing the Native Messaging frame to reading its complete response. Request ids are per pipe.
+const nativeTimings = new Map();
 relay.on('connection', (ws) => {
   const host = spawn(path.join(STAGE, 'app', 'GPT-Agent.NativeHost.exe'), [ORIGIN, '--parent-window=0'], {
     env: {...process.env, GPT_AGENT_DATA_DIR: DATA, TEMP: path.join(RUN, 'tmp'), TMP: path.join(RUN, 'tmp')}, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true});
   hosts.push(host); let buffer = Buffer.alloc(0);
+  const pending = new Map();
   host.stdout.on('data', (chunk) => { buffer = Buffer.concat([buffer, chunk]);
-    while (buffer.length >= 4) { const size = buffer.readUInt32LE(0); if (buffer.length < 4 + size) break; ws.send(buffer.subarray(4, 4 + size).toString('utf8')); buffer = buffer.subarray(4 + size); } });
+    while (buffer.length >= 4) {
+      const size = buffer.readUInt32LE(0);
+      if (buffer.length < 4 + size) break;
+      const responseAt = performance.now();
+      const frame = buffer.subarray(4, 4 + size).toString('utf8');
+      buffer = buffer.subarray(4 + size);
+      const {id} = JSON.parse(frame);
+      const request = pending.get(id);
+      if (request) {
+        const ms = responseAt - request.started;
+        const entry = nativeTimings.get(request.method) ?? {count: 0, total: 0, max: 0};
+        entry.count++; entry.total += ms; entry.max = Math.max(entry.max, ms);
+        nativeTimings.set(request.method, entry);
+        pending.delete(id);
+      }
+      ws.send(frame);
+    }
+  });
   host.stderr.on('data', (d) => log('host stderr:', d.toString().trim()));
   host.on('exit', (code) => { log('native host exited', code); ws.close(); });
-  ws.on('message', (data) => { const body = Buffer.from(data.toString(), 'utf8'); const size = Buffer.alloc(4); size.writeUInt32LE(body.length); host.stdin.write(Buffer.concat([size, body])); });
+  ws.on('message', (data) => {
+    const body = Buffer.from(data);
+    const {id, method, params} = JSON.parse(body);
+    const size = Buffer.alloc(4); size.writeUInt32LE(body.length);
+    const frame = Buffer.concat([size, body]);
+    if (id != null) pending.set(id, {method: method === 'tools/call' ? method + '/' + params.name : method, started: performance.now()});
+    host.stdin.write(frame);
+  });
   ws.on('close', () => { try { host.stdin.end(); } catch {} });
 });
 mkdirSync(path.join(RUN, 'tmp'), {recursive: true});
@@ -84,6 +111,12 @@ const SCRIPTS = {
     {call: {name: 'batch_read', args: {calls: Array.from({length: 12}, (_, k) => ({callId: 'r' + (k + 1), name: 'workspace_read_file', arguments: {path: k === 11 ? 'src/missing.txt' : `src/file${k + 1}.txt`}}))}}},
     {call: {name: 'workspace_search', args: {query: 'needle'}}},
     {call: {name: 'git_status', args: {}}},
+    {call: {name: 'workspace_read_file', args: {path: 'src/nested/patch-target.txt'}}},
+    {call: {name: 'prepare_patch', args: {
+      patch: '--- a/src/nested/patch-target.txt\n+++ b/src/nested/patch-target.txt\n@@ -1 +1 @@\n-before\n+after\n',
+      expectedHashes: {'src/nested/patch-target.txt': '$readHash'}
+    }}},
+    {call: {name: 'apply_changes', args: {changeSetId: '$changeset'}}},
     {text: 'S1 DONE'}],
   s2long: [{text: 'Запускаю долгую сборку.', call: {name: 'run_job', args: {program: 'python', args: ['-u', 'tools/long.py', '330', '3']}}}, {text: 'S2 DONE'}],
   s3reload: [{text: 'Запускаю команду на минуту.', call: {name: 'run_job', args: {program: 'python', args: ['-u', 'tools/long.py', '60', '0']}}}, {text: 'S3 DONE'}],
@@ -149,6 +182,7 @@ const override = `<script>
 window.__results=[];
 const __last=re=>{for(let i=window.__results.length-1;i>=0;i--){const m=window.__results[i].match(re);if(m)return m[1];}return null;};
 const __subst=v=>{if(v==='$session')return lastSession;if(v==='$job')return __last(/"jobId"\\s*:\\s*"([0-9a-f-]{36})"/);if(v==='$changeset')return __last(/"changeSetId"\\s*:\\s*"([0-9a-f-]{36})"/);
+ if(v==='$readHash')return window.__results.at(-1)?.match(/"sha256"\\s*:\\s*"([0-9a-f]{64})"/)?.[1];
  if(Array.isArray(v))return v.map(__subst);if(v&&typeof v==='object')return Object.fromEntries(Object.entries(v).map(([k,x])=>[k,__subst(x)]));return v;};
 next=async function(){if(!script){const k=sessionStorage.getItem('stand-kind');if(k&&scripts[k]){script=scripts[k];step=+sessionStorage.getItem('stand-step')||0;}}const s=script?.[step++];sessionStorage.setItem('stand-step',String(step));if(!s){script=null;sessionStorage.removeItem('stand-kind');return;}const call=s.call?{...s.call,args:__subst(s.call.args)}:null;await sleep(250);await stream({...s,call});if(!call){script=null;sessionStorage.removeItem('stand-kind');}};
 handleSend=function(){const input=$('prompt-textarea');const text=input.value;if(!text.trim()||$('composer').querySelector('[data-testid=stop-button]'))return;
@@ -203,7 +237,8 @@ async function deliveredOnce(id, page, expectedCalls) {
   const texts = await userResults(page); const ids = texts.map((t) => t.match(/\[GPT_AGENT_DELIVERY:([^\]]+)\]/)?.[1]).filter(Boolean);
   const s = await store(); const ops = s.ops.filter((o) => o.conversation === 'c_' + id); const pending = s.outbox.filter((e) => e.context?.conversation === 'c_' + id);
   check(`${id}: every result delivered exactly once`, ids.length === expectedCalls && new Set(ids).size === ids.length, `deliveries=${ids.length} unique=${new Set(ids).size} expected=${expectedCalls}`);
-  check(`${id}: outbox empty and no operation left active`, pending.length === 0 && ops.every((o) => !['detected', 'approval', 'running'].includes(o.state) && o.delivery === 'delivered'), JSON.stringify(ops.map((o) => [o.name, o.state, o.delivery])));
+  const delivered = new Set(ids);
+  check(`${id}: outbox empty and every receipt matches a finished operation`, pending.length === 0 && ops.length === expectedCalls && ops.every((o) => delivered.has(o.id)) && ops.every((o) => !['detected', 'approval', 'running'].includes(o.state) && o.delivery === 'delivered'), JSON.stringify(ops.map((o) => [o.name, o.state, o.delivery])));
   return texts;
 }
 
@@ -223,12 +258,19 @@ async function scenario(id, body) { if (!want(id)) return; log('scenario', id); 
 
 await scenario('s1basic', async () => {
   const page = await openChat('s1basic'); await say(page, '#s1basic Проверь проект');
-  check('s1basic: chain finished', await until(page, async () => (await threadText(page)).includes('S1 DONE'), 40_000));
-  const texts = await deliveredOnce('s1basic', page, 4);
+  check('s1basic: chain finished', await until(page, async () => (await threadText(page)).includes('S1 DONE'), 90_000));
+  const texts = await deliveredOnce('s1basic', page, 7);
   const batch = resultOf(texts, 'batch_read')[0] ?? '';
-  const okCount = (batch.match(/file \d+/g) ?? []).length;
-  check('s1basic: batch of 12 reads — 11 contents and 1 per-call error, order kept', okCount >= 11 && /missing\.txt|ENOENT|not found|не найден/i.test(batch) && batch.indexOf('"r1"') < batch.indexOf('"r12"'), `contents=${okCount} len=${batch.length}`);
+  const tools = texts.map((text) => text.match(/^\[MCP_RESULT server="gpt_agent" tool="([^"]+)" status="ok"\]/)?.[1]);
+  check('s1basic: seven successful receipts in scripted order', tools.join(',') === 'project_snapshot,batch_read,workspace_search,git_status,workspace_read_file,prepare_patch,apply_changes', tools.join(','));
+  const payload = batch.match(/\[GPT_AGENT_DELIVERY:[^\]]+\]\s*([\s\S]*?)\s*\[\/MCP_RESULT\]/)?.[1];
+  const reads = payload ? JSON.parse(payload).results : [];
+  const orderedReads = reads.length === 12 && reads.every((read, index) => read.callId === 'r' + (index + 1) &&
+    (index === 11 ? read.status === 'error' && /missing\.txt|ENOENT|not found|не найден/i.test(read.error) :
+      read.status === 'ok' && read.result.content.startsWith(`file ${index + 1}\n`)));
+  check('s1basic: batch of 12 reads — 11 contents and 1 per-call error, order kept', orderedReads);
   check('s1basic: search found the needle', /file7\.txt/.test(resultOf(texts, 'workspace_search')[0] ?? ''));
+  check('s1basic: nested patch applied using the hash from the read receipt', readFileSync(path.join(proj, 'src/nested/patch-target.txt'), 'utf8') === 'after\n');
   await page.close();
 });
 
@@ -402,7 +444,10 @@ await scenario('s10worker', async () => {
 
 if (s2) await s2;
 check('no page errors from the extension', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
-writeFileSync(path.join(RUN, 'report.json'), JSON.stringify({at: new Date().toISOString(), seconds: Math.round((Date.now() - t0) / 1000), results}, null, 2));
+const nativeRoundTripsMs = Object.fromEntries([...nativeTimings].map(([method, {count, total, max}]) =>
+  [method, {count, meanMs: Number((total / count).toFixed(1)), maxMs: Number(max.toFixed(1))}]));
+console.log('Native pipe round trips (ms):', JSON.stringify(nativeRoundTripsMs));
+writeFileSync(path.join(RUN, 'report.json'), JSON.stringify({at: new Date().toISOString(), seconds: Math.round((Date.now() - t0) / 1000), nativeRoundTripsMs, results}, null, 2));
 console.log(`\n${results.filter((r) => r.ok).length}/${results.length} passed in ${Math.round((Date.now() - t0) / 1000)} s`);
 await context.close(); relay.close(); for (const h of hosts) try { h.kill(); } catch {}
 process.exit(results.every((r) => r.ok) ? 0 : 1);

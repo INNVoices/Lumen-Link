@@ -378,32 +378,42 @@
    */
   const OWN_TRANSPORT = /^\s*\[MCP_RESULT [^\]\n]*\]\s*\[GPT_AGENT_DELIVERY:([A-Za-z0-9_.:-]+)\]/;
   let flushingTransport = false;
-  async function flushOwnTransport(entries = null) {
-    if (flushingTransport || injecting || !state.settings.bridgeEnabled) return false;
+  async function flushOwnTransport(entries = null, expectedId = null) {
+    if (flushingTransport || injecting || !state.settings.bridgeEnabled || state.settings.autoSend === false) return false;
     const composer = adapter.getComposer();
-    const id = composer ? WMB.dom.getText(composer).match(OWN_TRANSPORT)?.[1] : null;
-    if (!id || adapter.isStreaming()) return false;
+    const original = composer ? WMB.dom.getText(composer) : '';
+    const id = original.match(OWN_TRANSPORT)?.[1];
+    if (!id || (expectedId && expectedId !== id) || composer.hasAttribute?.('data-lumen-transport') || adapter.isStreaming()) return false;
     flushingTransport = true;
     try {
       const list = entries ?? (await send({ type: 'PENDING_RESULTS' }))?.entries ?? [];
       const chat = deliveryContext().chat;
-      if (!list.some((entry) => entry.id === id && entry.context?.chat === chat)) return false;
-      const stillOwn = () => { const c = adapter.getComposer(); return Boolean(c && WMB.dom.getText(c).match(OWN_TRANSPORT)?.[1] === id) && !adapter.isStreaming(); };
-      if (!stillOwn() || !(await adapter.submit(4000, stillOwn))) return false;
-      const left = await WMB.waitFor(() => { const c = adapter.getComposer(); return !c || !WMB.dom.getText(c).trim(); }, { timeout: 8000, interval: 200 });
-      if (!left) return false;
-      if (await WMB.waitFor(() => deliverySeen(id), { timeout: 8000, interval: 200 })) { await send({ type: 'ACK_RESULT', id }); widget.clearDeliveryError?.(); }
+      const entry = list.find(entry => entry.id === id && entry.context?.chat === chat);
+      if (!entry) return false;
+      const received = () => deliveryContext().chat === chat && deliverySeen(id);
+      if (!received()) {
+        const stillOwn = () => {
+          const current = adapter.getComposer();
+          return state.settings.bridgeEnabled && state.settings.autoSend !== false && !adapter.isStreaming() &&
+            sameDeliveryContext(entry.context) && current && WMB.dom.getText(current) === original && !received();
+        };
+        if (!stillOwn()) return false;
+        const submitted = await adapter.submit(4000, stillOwn);
+        if (!received() && (!submitted || !(await WMB.waitFor(received, { timeout: 8000, interval: 200 })))) return false;
+      }
+      await send({ type: 'ACK_RESULT', id });
+      widget.clearDeliveryError?.();
       adapter.awaitingSince = Date.now();
       return true;
     } finally { flushingTransport = false; }
   }
   const OWN_RETRY_MS = [1500, 4000, 8000, 15000];
-  async function retryOwnTransport(ui, error) {
+  async function retryOwnTransport(ui, error, id) {
     for (const wait of OWN_RETRY_MS) {
       await WMB.sleep(wait);
-      if (await flushOwnTransport()) { ui.setActivity?.(null); ui.log('ok', WMB.t('cb.sentTo', { name: adapter.name })); return true; }
+      if (await flushOwnTransport(null, id)) { ui.setActivity?.(null); ui.log('ok', WMB.t('cb.sentTo', { name: adapter.name })); return true; }
       const composer = adapter.getComposer();
-      if (!composer || !OWN_TRANSPORT.test(WMB.dom.getText(composer))) { ui.setActivity?.(null); return false; } // sent or replaced meanwhile
+      if (!composer || WMB.dom.getText(composer).match(OWN_TRANSPORT)?.[1] !== id) { ui.setActivity?.(null); return false; } // sent or replaced meanwhile
     }
     ui.setActivity?.(null); ui.log('err', error ?? WMB.t('ad.sendFail'));
     return false;
@@ -477,7 +487,8 @@
       // ChatGPT did not take the submit yet (it is still finishing the turn): the result is ours and stays in the
       // composer, so it is re-submitted shortly instead of waiting for the heartbeat; an error shows only if that fails.
       ui.setActivity('Чат ещё не принял отправку — повторяю');
-      void retryOwnTransport(ui, sent.error);
+      void retryOwnTransport(ui, sent.error, entry.id);
+      return { ok: false, message, deferred: true };
     }
     else ui.log(sent.ok ? 'ok' : 'err', sent.ok ? WMB.t('cb.sentTo', { name: adapter.name }) : sent.error);
     return { ok: sent.ok, message, unconfirmed:sent.unconfirmed, deferred:sent.deferred };

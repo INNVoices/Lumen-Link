@@ -458,3 +458,108 @@ test('A client-side local-chatgpt id is still the temporary chat; the server id 
   assert.equal(adapter.conversationId(), '6b160a97-92bc-83ed-8500-ac92ebcac3be');
  } finally { w.close(); }
 });
+
+test('Grouped current turns fold their native action rows across remounts and keep prose actions usable', async () => {
+ const {window: w} = await fixture();
+ let log;
+ try {
+  const main = w.document.querySelector('main');
+  const result = '[MCP_RESULT server="gpt_agent" tool="workspace_info" status="ok"]\n{}\n[/MCP_RESULT]';
+  const code = '<pre><code class="language-lumen">' + callJson('workspace_info') + '</code></pre>';
+  const addTurn = (index, body, user) => {
+   main.insertAdjacentHTML('beforeend', liveTurn(body).replaceAll('a1', 'a'+index).replaceAll('u1','u'+index).replaceAll('t1','t'+index));
+   const turn = main.lastElementChild;
+   turn.querySelector('[data-user-message-bubble] [data-search-result-target]').textContent = user;
+   const response = turn.querySelector('[data-chatgpt-assistant-response]');
+   const actions = w.document.createElement('div');
+   actions.innerHTML = index === 3
+    ? '<div><button aria-label="Копировать"></button><button aria-label="Плохой ответ"></button></div>'
+    : '<div><button data-testid="copy-turn-action-button">Copy</button><button>Like</button></div>';
+   // Both placements occur outside the response node. A turn can own both a user and an assistant.
+   (index === 2 ? response.parentElement : response).after(actions);
+   return {response, actions};
+  };
+  const a1 = addTurn(1, code, 'Запусти три чтения');
+  const a2 = addTurn(2, code, result);
+  const a3 = addTurn(3, code, result);
+  const a4 = addTurn(4, '<p>Готово.</p>', result);
+  const visible = node => !node.closest('[data-lumen-hidden]');
+  log = workLog(w);
+  await tick();
+  assert.equal(main.querySelectorAll('[data-lumen-log]').length, 1);
+  assert.deepEqual([a1,a2,a3,a4].map(({actions})=>visible(actions)), [true,false,false,true]);
+  assert.equal(visible(a4.response), true);
+  // React replaces an action bar and edits the prior tool-only answer during one mutation delivery.
+  const replacement = a2.actions.cloneNode(true);
+  a2.actions.replaceWith(replacement);
+  const body = a3.response.querySelector('[data-dil-response]');
+  body.insertAdjacentHTML('afterbegin', '<p>Промежуточный вывод.</p>');
+  await tick();
+  assert.equal(visible(replacement), false);
+  assert.equal(visible(body.querySelector('p')), true);
+  assert.equal(visible(a3.actions), true);
+  assert.equal(main.querySelectorAll('[data-lumen-log]').length, 2);
+  log.destroy(); log = null;
+  assert.equal(main.querySelectorAll('[data-lumen-hidden]').length, 0);
+ } finally { log?.destroy(); w.close(); }
+});
+
+test('Current and author-role messages can coexist while a conversation is remounting', async () => {
+ const {window: w} = await fixture();
+ try {
+  const main = w.document.querySelector('main');
+  message(w, 'assistant', 'Старый ответ.', {id:'old'});
+  main.insertAdjacentHTML('beforeend', liveTurn('<p>Новый ответ.</p>'));
+  const adapter = w.WMB.findAdapter('chatgpt.com');
+  assert.deepEqual(Array.from(adapter.messages(), m => m.messageId), ['old', 'u1', 'a1']);
+ } finally { w.close(); }
+});
+
+test('Grouping preserves an attachment or an unconfirmed example beside an answered call', async () => {
+ const {window: w} = await fixture();
+ let log;
+ try {
+  const result = '[MCP_RESULT server="gpt_agent" tool="workspace_info" status="ok"]\n{}\n[/MCP_RESULT]';
+  for (let i = 0; i < 3; i++) {
+   const {content} = message(w, 'assistant', callJson('workspace_info'), {id:'a'+i,code:true});
+   if (i === 1) content.insertAdjacentHTML('afterbegin', '<img alt="Снимок результата">');
+   if (i === 2) {
+    const example = w.document.createElement('pre');
+    example.textContent = callJson('git_status');
+    content.prepend(example);
+   }
+   message(w, 'user', result, {id:'r'+i});
+  }
+  log = workLog(w);
+  await tick();
+  assert.equal(w.document.querySelector('img').closest('[data-lumen-hidden]'), null);
+  assert.equal(w.document.querySelector('[data-message-id="a2"] pre').closest('[data-lumen-hidden]'), null);
+  assert.equal(w.document.querySelectorAll('[data-lumen-log]').length, 3);
+ } finally { log?.destroy(); w.close(); }
+});
+
+test('a 19-second conversation interval shows the measured work and the gap between calls',async()=>{
+ const dom=await fixture();const w=dom.window;let log;
+ try{
+  const adapter=w.WMB.findAdapter('chatgpt.com'),ops=new Map(),start=1_000_000;
+  for(const [i,name,created,running,finished] of [[0,'prepare_patch',0,10,114],[1,'apply_changes',18997,18997,19000]]){
+   const {msg}=message(w,'assistant',callJson(name),{code:true,id:'clock'+i});
+   const turn=adapter.messages().find(m=>m.el===msg);
+   const id=adapter.operationFor(turn,i,0,{server:'gpt_agent',name,arguments:{}});
+   ops.set(id,{id,name,state:'done',createdAt:start+created,startedAt:start+running,finishedAt:start+finished,
+    deliveredAt:start+finished+24,delivery:'delivered'});
+   message(w,'user','[MCP_RESULT server="gpt_agent" tool="'+name+'" status="ok"]\n[GPT_AGENT_DELIVERY:'+id+']\n{}\n[/MCP_RESULT]',{id:'r'+i});
+  }
+  log=workLog(w,ops);log.render();
+  const shadow=w.document.querySelector('[data-lumen-log]').shadowRoot;
+  assert.match(shadow.querySelector('.head').textContent,/2 действия · выполнение 107 мс/);
+  shadow.querySelector('.head').click();
+  assert.deepEqual([...shadow.querySelectorAll('[data-elapsed]')].map(el=>el.textContent),['104 мс','3 мс']);
+  assert.match(shadow.textContent,/последнего результата 19 с · между вызовами 18,9 с/);
+  const row=shadow.querySelector('.row');row.open=true;await wait(w,20);
+  const technical=row.querySelector('.body details');technical.open=true;await wait(w,20);
+  assert.deepEqual(JSON.parse(technical.querySelector('pre').textContent).timingMs,{beforeStart:10,execution:104,untilDeliveryConfirmed:24});
+  // A restored transcript without stored timestamps provides no execution duration.
+  ops.clear();log.render();assert.doesNotMatch(shadow.querySelector('.head').textContent,/выполнение|мс/);
+ }finally{log?.destroy();w.close();}
+});

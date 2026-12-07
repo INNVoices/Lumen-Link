@@ -7,7 +7,7 @@ import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 const repo=fileURLToPath(new URL('../',import.meta.url));
 const temp=await mkdtemp(path.join(os.tmpdir(),'lumen-link-agent-'));
 const data=path.join(temp,'data'),one=path.join(temp,'project-one'),two=path.join(temp,'project-two'),sshLog=path.join(temp,'ssh.log');
@@ -16,9 +16,9 @@ await writeFile(path.join(one,'marker.txt'),'one');await writeFile(path.join(two
 await writeFile(path.join(data,'policy.json'),JSON.stringify({terminal:{enabled:false},ssh:{enabled:true,profiles:{lab:{host:'lab.test',user:'deploy',port:2222},badkey:{host:'srv.badkey'},auth:{host:'srv.auth'}}}}));
 
 class Agent{
-  constructor(){
+  constructor({dataDir=data,nodeArgs=[]}={}){
     this.next=0;this.pending=new Map();this.notes=[];this.buf=Buffer.alloc(0);
-    this.child=spawn(process.execPath,[path.join(repo,'scripts/native/native-agent.mjs')],{env:{...process.env,GPT_AGENT_DATA_DIR:data,LUMEN_LINK_TEST_SSH:JSON.stringify([process.execPath,path.join(repo,'tests/mock-ssh.mjs')]),LUMEN_MOCK_SSH_LOG:sshLog},windowsHide:true,stdio:['pipe','pipe','pipe']});
+    this.child=spawn(process.execPath,[...nodeArgs,path.join(repo,'scripts/native/native-agent.mjs')],{env:{...process.env,GPT_AGENT_DATA_DIR:dataDir,LUMEN_LINK_TEST_SSH:JSON.stringify([process.execPath,path.join(repo,'tests/mock-ssh.mjs')]),LUMEN_MOCK_SSH_LOG:sshLog},windowsHide:true,stdio:['pipe','pipe','pipe']});
     this.stderr='';this.child.stderr.on('data',b=>this.stderr+=b);
     this.child.on('exit',code=>{for(const p of this.pending.values())p.reject(Error('agent exited '+code+' '+this.stderr));this.pending.clear();});
     this.child.stdout.on('data',chunk=>{this.buf=Buffer.concat([this.buf,chunk]);while(this.buf.length>=4){const n=this.buf.readUInt32LE(0);if(this.buf.length<4+n)break;const msg=JSON.parse(this.buf.subarray(4,4+n).toString('utf8'));this.buf=this.buf.subarray(4+n);
@@ -76,7 +76,9 @@ test('terminal tools need their own local policy',async()=>{
   assert.ok((await agent.request('tools/list',{_lumen:{conversation:A}})).tools.some(t=>t.name==='terminal_open'));
 });
 
-test('9-10: persistent terminal keeps folder, environment and shell variables between commands',async()=>{
+const requiresWindows={skip:process.platform!=='win32'&&'requires Windows PowerShell and taskkill'};
+
+test('9-10: persistent terminal keeps folder, environment and shell variables between commands',requiresWindows,async()=>{
   const opened=await agent.json(A,'terminal_open',{},one);
   assert.match(opened.sessionId,/^ses_[0-9a-f]{16}$/);assert.equal(opened.state,'ready');assert.equal(opened.cwd,one);
   const id=opened.sessionId;
@@ -92,7 +94,7 @@ test('9-10: persistent terminal keeps folder, environment and shell variables be
   assert.ok((await agent.request('session/list',{_lumen:{conversation:A}})).sessions.some(s=>s.sessionId===id));
 });
 
-test('11: long command is interrupted; the shell survives',async()=>{
+test('11: long command is interrupted; the shell survives',requiresWindows,async()=>{
   const id=(await agent.request('session/list',{_lumen:{conversation:A}})).sessions[0].sessionId;
   const started=await agent.json(A,'terminal_run',{sessionId:id,command:'node -e "setTimeout(()=>{},60000)"',waitMs:500},one);
   assert.equal(started.command.state,'running');assert.equal(started.state,'busy');
@@ -112,7 +114,7 @@ test('11: long command is interrupted; the shell survives',async()=>{
   assert.equal((await agent.request('session/list',{_lumen:{conversation:A}})).sessions.length,0);
 });
 
-test('12: large output is bounded and read in chunks',async()=>{
+test('12: large output is bounded and read in chunks',requiresWindows,async()=>{
   const id=(await agent.json(A,'terminal_open',{},one)).sessionId;
   const r=await agent.json(A,'terminal_run',{sessionId:id,command:'node -e "process.stdout.write(\'x\'.repeat(3000000))"',waitMs:20000},one);
   assert.equal(r.command.state,'done');
@@ -127,7 +129,7 @@ test('12: large output is bounded and read in chunks',async()=>{
   await agent.json(A,'terminal_close',{sessionId:id},one);
 });
 
-test('13: terminals of different chats never mix input or output',async()=>{
+test('13: terminals of different chats never mix input or output',requiresWindows,async()=>{
   await agent.request('agent/set_workspace',{root:two,_lumen:{conversation:B}});
   const a=(await agent.json(A,'terminal_open',{},one)).sessionId,b=(await agent.json(B,'terminal_open',{},two)).sessionId;
   const [ra,rb]=await Promise.all([agent.json(A,'terminal_run',{sessionId:a,command:'Write-Output from-a; (Get-Location).Path'},one),agent.json(B,'terminal_run',{sessionId:b,command:'Write-Output from-b; (Get-Location).Path'},two)]);
@@ -175,6 +177,17 @@ test('15: unknown or changed host key, auth and a dropped connection fail safely
   await agent.json(A,'ssh_disconnect',{sessionId:s.sessionId},one);
 });
 
+test('a running job follows a draft chat to its permanent id',async()=>{
+  const draft='t_job_rename',saved='c_job_rename';
+  await agent.request('agent/set_workspace',{root:one,_lumen:{conversation:draft}});
+  const job=await agent.json(draft,'run_job',{program:'node',args:['-e',"console.log('renamed-job')"],waitMs:0},one);
+  await agent.request('agent/conversation_rename',{from:draft,to:saved});
+  const {workspaceRoot}=await agent.request('agent/conversation_rename',{from:saved,to:saved});
+  assert.equal(workspaceRoot,one);
+  const result=await agent.json(saved,'job_wait',{jobId:job.jobId,waitMs:5000},one);
+  assert.equal(result.exitCode,0);assert.match(result.stdout,/renamed-job/);
+});
+
 test('6: the local wait of a started command reaches its original project after the chat switched',async()=>{
   const C='c_chat-c';await agent.request('agent/set_workspace',{root:one,_lumen:{conversation:C}});
   const ctx=root=>({_lumen:{conversation:C,workspaceRoot:root,operationId:'op_wait_follow'}});
@@ -203,7 +216,48 @@ test('8: concurrent first calls for one project start one executor',async()=>{
   assert.equal((await agent.request('agent/status',{_lumen:{conversation:D}})).executorStarts-before,1);
 });
 
-test('7: closing a session waits for the real exit; nested command states reach the Operation Store',async()=>{
+test('concurrent project starts respect the pool limit and a detached job survives idle eviction and settings reload',async(t)=>{
+  const pool=path.join(temp,'pool'),poolData=path.join(pool,'data');
+  const clock=path.join(pool,'clock.mjs'),advance=path.join(pool,'advance'),release=path.join(pool,'release');
+  const projects=Array.from({length:7},(_,i)=>path.join(pool,'p'+i));
+  await Promise.all([poolData,...projects].map(p=>mkdir(p,{recursive:true})));
+  // Only the native host's clock advances. Its six MCP children and the command use real time.
+  await writeFile(clock,`import {existsSync} from 'node:fs'; const now=Date.now; Date.now=()=>now()+(existsSync(${JSON.stringify(advance)})?660000:0);`);
+  await writeFile(path.join(poolData,'limits.json'),JSON.stringify({maxConcurrentJobs:2}));
+  const host=new Agent({dataDir:poolData,nodeArgs:['--import',pathToFileURL(clock).href]});
+  t.after(async()=>{await writeFile(release,'done');await host.close();});
+  for(const [i,root] of projects.entries())await host.request('agent/set_workspace',{root,_lumen:{conversation:'c_pool'+i}});
+  const command=`const fs=require('fs'); const t=setInterval(()=>{if(fs.existsSync(${JSON.stringify(release)})){clearInterval(t);console.log('detached finished')}},50)`;
+  const job=await host.json('c_pool0','run_job',{program:'node',args:['-e',command],waitMs:0},projects[0]);
+  assert.equal(job.state,'running');
+  // For old native hosts, this job falls outside the most recent 50 entries during settings retirement.
+  for(let i=0;i<51;i++){
+    const result=await host.json('c_pool0','run_job',{program:'node',args:['-e',''],waitMs:10000},projects[0]);
+    assert.equal(result.exitCode,0);
+  }
+  const requests=await Promise.allSettled(projects.slice(1).map((root,i)=>host.tool('c_pool'+(i+1),'workspace_info',{},root)));
+  assert.equal(requests.filter(r=>r.status==='fulfilled').length,5);
+  const rejected=requests.findIndex(r=>r.status==='rejected');
+  assert.equal(requests[rejected].reason.code,-32010);
+  await writeFile(advance,'eleven minutes');
+  const next=rejected+1;
+  const opened=await host.json('c_pool'+next,'workspace_info',{},projects[next]);
+  assert.equal(opened.root,projects[next]);
+  const status=await host.request('agent/status');
+  assert.equal(status.executors.length,6);
+  assert.ok(status.executors.includes(projects[0]),'The oldest project has a running job and stays alive');
+  const marks=host.notes.length;
+  await writeFile(path.join(poolData,'limits.json'),JSON.stringify({maxConcurrentJobs:2,maxQueuedJobs:7}));
+  const deadline=Date.now()+10000;
+  while(!host.notes.slice(marks).some(m=>m.method==='lumen/tools_changed')&&Date.now()<deadline)await new Promise(r=>setTimeout(r,25));
+  assert.ok(host.notes.slice(marks).some(m=>m.method==='lumen/tools_changed'),'Settings actually reloaded');
+  assert.deepEqual((await host.request('agent/status')).executors,[projects[0]],'Only the project with active work survives settings retirement');
+  await writeFile(release,'done');
+  const finished=await host.json('c_pool0','job_wait',{jobId:job.jobId,waitMs:5000},projects[0]);
+  assert.equal(finished.exitCode,0);assert.match(finished.stdout,/detached finished/);
+});
+
+test('7: closing a session waits for the real exit; nested command states reach the Operation Store',requiresWindows,async()=>{
   const opened=await agent.json(A,'terminal_open',{},one);const pid=opened.pid;
   const r=await agent.tool(A,'terminal_run',{sessionId:opened.sessionId,command:'node -e "process.exit(4)"'},one);
   const {summarize}=await import(new URL('../vendor/web-mcp-bridge/background/operation-store.js',import.meta.url).href);
@@ -215,14 +269,15 @@ test('7: closing a session waits for the real exit; nested command states reach 
 });
 
 test('6: bindings survive a restart of the local component; sessions are not replayed',async()=>{
-  const id=(await agent.json(A,'terminal_open',{},one)).sessionId;
+  const opened=process.platform==='win32'?await agent.json(A,'terminal_open',{},one):await agent.json(A,'ssh_connect',{profile:'lab'},one);
+  assert.equal(opened.state,'ready');const id=opened.sessionId;
   await agent.close();agent=new Agent();
   assert.equal((await agent.request('agent/status',{_lumen:{conversation:A}})).workspaceRoot,one);
   assert.equal((await agent.request('agent/status',{_lumen:{conversation:B}})).workspaceRoot,two);
   assert.equal((await agent.request('session/list',{_lumen:{conversation:A}})).sessions.some(s=>s.sessionId===id),false,'A new process starts no old session and repeats no command');
 });
 
-test('7: a failed taskkill is reported and the session is not reported closed',async()=>{
+test('7: a failed taskkill is reported and the session is not reported closed',requiresWindows,async()=>{
   const {SessionManager}=await import(new URL('../scripts/native/native-sessions.mjs',import.meta.url).href);
   const m=new SessionManager({policy:()=>({terminal:true,ssh:false,profiles:{}})});
   const s=await m.openTerminal('c_kill',{cwd:temp});

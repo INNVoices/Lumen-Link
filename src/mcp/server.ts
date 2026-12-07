@@ -368,11 +368,7 @@ export function createMcpServer(deps: ServerDependencies): McpServer {
       annotations: { readOnlyHint: true, openWorldHint: true }
     }, async ({ server: upstreamName, tool, arguments: args }) => {
       try {
-        const tools = await upstreams.listTools(upstreamName);
-        const target = tools.find((item) => item.name === tool);
-        if (!target) throw new Error(`Tool '${tool}' is not exposed by upstream '${upstreamName}'`);
-        if (upstreams.classify(upstreamName, target) !== "read") throw new Error("Upstream tool is not classified as read-only");
-        return await upstreams.callTool(upstreamName, tool, args ?? {});
+        return await upstreams.callTool(upstreamName, tool, args ?? {}, "read");
       } catch (error) { return errorResult(error); }
     });
 
@@ -387,11 +383,7 @@ export function createMcpServer(deps: ServerDependencies): McpServer {
         annotations: { destructiveHint: true, openWorldHint: true }
       }, async ({ server: upstreamName, tool, arguments: args }) => {
         try {
-          const tools = await upstreams.listTools(upstreamName);
-          const target = tools.find((item) => item.name === tool);
-          if (!target) throw new Error(`Tool '${tool}' is not exposed by upstream '${upstreamName}'`);
-          if (upstreams.classify(upstreamName, target) !== "write") throw new Error("Upstream tool is not explicitly allowlisted for writes");
-          return await upstreams.callTool(upstreamName, tool, withBridgeIdentity(tool, args ?? {}, config.bridgeAgentName));
+          return await upstreams.callTool(upstreamName, tool, withBridgeIdentity(tool, args ?? {}, config.bridgeAgentName), "write");
         } catch (error) { return errorResult(error); }
       });
     }

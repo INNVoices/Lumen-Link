@@ -7,6 +7,8 @@ export function createFixtures(root) {
   if (existsSync(root)) rmSync(root, {recursive: true, force: true});
   const proj = path.join(root, 'proj'), cook = path.join(root, 'horde-cook', 'ClassicAden-cook-0001');
   mkdirSync(path.join(proj, 'src'), {recursive: true}); mkdirSync(path.join(proj, 'Build'), {recursive: true}); mkdirSync(path.join(proj, 'tools'), {recursive: true});
+  mkdirSync(path.join(proj, 'src', 'nested'));
+  writeFileSync(path.join(proj, 'src', 'nested', 'patch-target.txt'), 'before\n');
   for (let n = 1; n <= 14; n++) writeFileSync(path.join(proj, 'src', `file${n}.txt`), `file ${n}\n` + (n === 7 ? 'needle line\n' : '') + 'x\n'.repeat(n * 10));
   // Long command: progress lines, a large middle, the error at the very end, exit code 3.
   writeFileSync(path.join(proj, 'tools', 'long.py'), [

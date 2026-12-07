@@ -5,14 +5,31 @@ import type { UpstreamConfig } from "../config.js";
 import { SecretStore } from "../secrets/keyring.js";
 
 export type ToolSafety = "read" | "write" | "blocked";
-interface Connection { client: Client; transport: StreamableHTTPClientTransport | StdioClientTransport; stderr: () => string; }
+interface Connection { client: Client; ready: Promise<Client>; connected: boolean; stderr: () => string; }
+type Arguments = Record<string, unknown>;
+
+function registrationAcknowledged(result: any, args: Arguments): boolean {
+  if (result.isError || typeof args.agent_id !== "string") return false;
+  try {
+    const value = JSON.parse(result.content?.[0]?.text);
+    return value?.ok !== false && (value?.registered === args.agent_id || (value?.registered === true && value.agent_id === args.agent_id));
+  } catch { return false; }
+}
+
+function registrationRequired(result: any): boolean {
+  return result.isError === true && result.content?.length === 1 && result.content[0].type === "text" &&
+    result.content[0].text.trim() === "Call register_agent before using coordination tools";
+}
 
 export class McpUpstreamRegistry {
   private readonly connections = new Map<string, Connection>();
+  // Each executor owns one project and its owner-configured bridge identity. Never persist registration across executors.
+  private registration: { client: Client; args: Arguments } | undefined;
+  private bridgeWrites: Promise<void> = Promise.resolve();
   constructor(private readonly configs: UpstreamConfig[], private readonly secrets: SecretStore) {}
 
   names(): string[] { return this.configs.map((config) => config.name); }
-  isConnected(name: string): boolean { return this.connections.has(name); }
+  isConnected(name: string): boolean { return this.connections.get(name)?.connected === true; }
   async status(): Promise<Array<{ name: string; transport: string; connected: boolean }>> {
     return this.configs.map((config) => ({ name: config.name, transport: config.transport, connected: this.isConnected(config.name), ...(this.connections.get(config.name)?.stderr().trim() ? { lastStderr: this.connections.get(config.name)!.stderr().trim().slice(-500) } : {}) }));
   }
@@ -33,13 +50,56 @@ export class McpUpstreamRegistry {
     if (isExplicitWrite) return "write";
     return "blocked";
   }
-  async callTool(name: string, toolName: string, args: Record<string, unknown>): Promise<any> {
+  async callTool(name: string, toolName: string, args: Arguments, safety?: "read" | "write"): Promise<any> {
     const client = await this.getClient(name);
-    return await client.callTool({ name: toolName, arguments: args });
+    // Classify and dispatch on the same connection even when SSH drops between calls.
+    const tools = safety ? (await client.listTools()).tools ?? [] : [];
+    if (safety) {
+      const target = tools.find(tool => tool.name === toolName);
+      if (!target) throw new Error(`Tool '${toolName}' is not exposed by upstream '${name}'`);
+      if (this.classify(name, target) !== safety) throw new Error(safety === "read" ? "Upstream tool is not classified as read-only" : "Upstream tool is not explicitly allowlisted for writes");
+    }
+    const invoke = () => client.callTool({ name: toolName, arguments: args });
+    if (name !== "agent_bridge" || safety !== "write") return invoke();
+
+    // Registration is session-wide. Order writes so two in-flight calls cannot restore conflicting registrations.
+    const operation = this.bridgeWrites.then(async () => {
+      if (this.connections.get(name)?.client !== client) throw new Error("Agent Bridge connection closed before dispatch");
+      if (toolName === "register_agent" || toolName === "unregister_agent") {
+        this.registration = undefined;
+        const result = await invoke();
+        if (toolName === "register_agent" && registrationAcknowledged(result, args) && this.connections.get(name)?.client === client) {
+          this.registration = { client, args: structuredClone(args) };
+        }
+        return result;
+      }
+      const saved = this.registration;
+      if (!saved) return invoke();
+      const restore = async () => {
+        const register = tools.find(tool => tool.name === "register_agent");
+        if (!register || this.classify(name, register) !== "write") throw new Error("Agent Bridge registration is no longer allowed");
+        const result = await client.callTool({ name: "register_agent", arguments: saved.args });
+        if (!registrationAcknowledged(result, saved.args)) throw new Error("Agent Bridge did not confirm registration. The requested operation was not dispatched.");
+        saved.client = client;
+      };
+      const freshConnection = saved.client !== client;
+      if (freshConnection) await restore();
+      const result = await invoke();
+      // This exact Bridge rejection is issued before the coordination handler starts. Transport exceptions,
+      // timeouts, other tool errors and a second refusal are returned without replaying a write.
+      if (!freshConnection && registrationRequired(result)) {
+        await restore();
+        return invoke();
+      }
+      return result;
+    });
+    this.bridgeWrites = operation.then(() => {}, () => {});
+    return operation;
   }
   async closeAll(): Promise<void> {
     const connections = [...this.connections.values()];
     this.connections.clear();
+    this.registration = undefined;
     await Promise.allSettled(connections.map(({ client }) => client.close()));
   }
   private requireConfig(name: string): UpstreamConfig {
@@ -49,7 +109,7 @@ export class McpUpstreamRegistry {
   }
   private async getClient(name: string): Promise<Client> {
     const existing = this.connections.get(name);
-    if (existing) return existing.client;
+    if (existing) return existing.ready;
     const config = this.requireConfig(name);
     const headers: Record<string, string> = {};
     if (config.tokenKey) {
@@ -71,17 +131,22 @@ export class McpUpstreamRegistry {
         requestInit: { headers }, redirectPolicy: "same-origin"
       });
     }
-    const entry: Connection = { client, transport, stderr: () => stderrTail };
-    // A dropped connection (network, remote restart, ssh exit) is reopened on the next call, never reused.
+    const entry: Connection = { client, connected: false, stderr: () => stderrTail, ready: Promise.resolve().then(async () => {
+      try {
+        if (this.connections.get(name) !== entry) throw new Error("Connection closed before initialization");
+        await client.connect(transport);
+        if (this.connections.get(name) !== entry) throw new Error("Connection closed during initialization");
+        entry.connected = true;
+        return client;
+      } catch (error) {
+        if (this.connections.get(name) === entry) this.connections.delete(name);
+        await client.close().catch(() => undefined);
+        const detail = stderrTail.trim() ? ` (${stderrTail.trim().split(/\r?\n/).slice(-3).join(" | ")})` : "";
+        throw new Error(`Could not connect to upstream '${name}': ${error instanceof Error ? error.message : String(error)}${detail}`);
+      }
+    }) };
     client.onclose = () => { if (this.connections.get(name) === entry) this.connections.delete(name); };
-    try {
-      await client.connect(transport);
-      this.connections.set(name, entry);
-      return client;
-    } catch (error) {
-      await client.close().catch(() => undefined);
-      const detail = stderrTail.trim() ? ` (${stderrTail.trim().split(/\r?\n/).slice(-3).join(" | ")})` : "";
-      throw new Error(`Could not connect to upstream '${name}': ${error instanceof Error ? error.message : String(error)}${detail}`);
-    }
+    this.connections.set(name, entry);
+    return entry.ready;
   }
 }

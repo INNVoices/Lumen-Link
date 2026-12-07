@@ -15,7 +15,13 @@
   const ACTIVE = new Set(['detected', 'approval', 'running']);
   const plural = (n, one, few, many) => { const a = Math.abs(n) % 100, b = a % 10; return a > 10 && a < 20 ? many : b > 1 && b < 5 ? few : b === 1 ? one : many; };
   const count = (n, one, few, many) => `${n} ${plural(n, one, few, many)}`;
-  const seconds = (ms) => { const s = Math.max(0, ms) / 1000; if (s < 60) return `${s < 10 ? s.toFixed(1).replace('.', ',') : Math.round(s)} с`; const m = Math.floor(s / 60); return `${m} мин ${Math.round(s - m * 60)} с`; };
+  const seconds = (ms) => {
+    if (ms < 1000) return `${Math.max(0, Math.round(ms))} мс`;
+    const s = ms / 1000;
+    if (s < 60) return `${String(Math.round(s * 10) / 10).replace('.', ',')} с`;
+    const whole = Math.round(s);
+    return `${Math.floor(whole / 60)} мин ${whole % 60} с`;
+  };
   const base = (path) => String(path ?? '').split(/[\\/]/).filter(Boolean).pop() || String(path ?? '');
   const short = (text, n = 80) => { const v = String(text ?? '').replace(/\s+/g, ' ').trim(); return v.length > n ? v.slice(0, n - 1) + '…' : v; };
   const kindOf = (name) => /^ssh_/.test(name) ? 'ssh' : /^terminal_/.test(name) ? 'terminal' : name === 'workspace_search' ? 'search' : name === 'workspace_list_files' ? 'list' : /^git_/.test(name) ? 'git' : /^(?:prepare_|apply_changes|workspace_create_directory)/.test(name) ? 'edit' : /^(?:run_job|job_)/.test(name) ? 'terminal' : EXPLORE.has(name) ? 'read' : 'tool';
@@ -94,7 +100,24 @@
   }
   const failed = (op) => op.state === 'error' || op.state === 'unknown' || (op.summary?.exitCode != null && op.summary.exitCode !== 0 && op.name !== 'workspace_search')
     || (op.summary?.batch ?? []).some((r) => r.status === 'error') || op.summary?.commandState === 'unknown' || op.summary?.success === false;
-  const duration = (op) => op.startedAt ? ((op.finishedAt ?? Date.now()) - op.startedAt) : null;
+  const interval = (start, end) => Number.isFinite(start) && Number.isFinite(end) && end >= start ? end - start : null;
+  const duration = (op) => interval(op.startedAt, op.finishedAt ?? (op.state === 'running' ? Date.now() : null));
+  function executionTime(ops) {
+    const times = ops.map(duration);
+    return times.length && times.every(Number.isFinite) ? times.reduce((sum, ms) => sum + ms, 0) : null;
+  }
+
+  /** Count only gaps after an operation finished and before another was registered. */
+  function groupTiming(ops) {
+    if (!ops.length || ops.some(op => interval(op.createdAt, op.finishedAt) == null)) return null;
+    const sorted = [...ops].sort((a, b) => a.createdAt - b.createdAt);
+    let end = sorted[0].finishedAt, between = 0;
+    for (const op of sorted.slice(1)) {
+      between += Math.max(0, op.createdAt - end);
+      end = Math.max(end, op.finishedAt);
+    }
+    return { elapsed: end - sorted[0].createdAt, between };
+  }
 
   /** Merge consecutive successful explore operations (Codex "Explored"); anything else is its own row. */
   function rows(ops) {
@@ -214,7 +237,9 @@ pre{margin:4px 0;padding:8px 10px;max-height:260px;overflow:auto;white-space:pre
           ? (this.adapter.codeBlocks?.(message) ?? []).filter((el) => !blocks.some((b) => b.block === el || b.block.contains(el)) && WMB.protocol.partialCall(this.adapter.extractText(el))).map((el) => ({ block: el, text: this.adapter.extractText(el), calls: [], exact: false, ids: [], language: this.adapter.blockLanguage?.(el) ?? null }))
           : [];
         for (const b of growing) blocks.push(b);
-        info = { ordinal, user: false, blocks, prose: rest.replace(/\s+/g, '').length > 0 };
+        const media = [...message.el.querySelectorAll('img, video, audio, canvas, iframe')].some((node) =>
+          !node.closest('[data-lumen-owned]') && !blocks.some((block) => block.block.contains(node)));
+        info = { ordinal, user: false, blocks, prose: Boolean(rest.trim()) || media };
       }
       this.info.set(message.el, info);
       return info;
@@ -246,7 +271,7 @@ pre{margin:4px 0;padding:8px 10px;max-height:260px;overflow:auto;white-space:pre
             const target = info.cls.deliveryId && segment?.items.find((it) => it.id === info.cls.deliveryId) || (pending && pending.call.name === info.cls.tool ? pending : null);
             if (target) target.result = info.cls;
             else if (segment) segment.items.push({ id: `result:${message.messageId ?? i}`, call: { name: info.cls.tool }, result: info.cls, synthetic: true });
-            hide.add(this.turnOf(message));
+            this.hideTurn(message, hide);
             pending = null;
             continue;
           }
@@ -271,12 +296,13 @@ pre{margin:4px 0;padding:8px 10px;max-height:260px;overflow:auto;white-space:pre
           else if (info.last && live && !this.refused.has(id) && WMB.protocol.isRequestBlock(block.language, block.exact, this.adapter.trailingText(message, block.block))) confirmed.push({ block, id, call: block.calls[0], provisional: true });
         }
         if (!confirmed.length) { if (info.prose) { segment = null; pending = null; } continue; }
-        if (!segment || info.prose) {
+        const hasVisibleContent = info.prose || confirmed.length < info.blocks.length;
+        if (!segment || hasVisibleContent) {
           segment = { key: confirmed[0].id ?? `pending:${message.messageId ?? i}`, anchor: confirmed[0].block.block, items: [] };
           segments.push(segment);
           for (const c of confirmed) hide.add(c.block.block);
-        } else if (!info.prose) {
-          hide.add(this.turnOf(message));
+        } else {
+          this.hideTurn(message, hide);
           for (const c of confirmed) hide.add(c.block.block);
         }
         for (const c of confirmed) {
@@ -291,9 +317,11 @@ pre{margin:4px 0;padding:8px 10px;max-height:260px;overflow:auto;white-space:pre
       this.renderSegments(segments);
     }
 
-    turnOf(message) {
+    hideTurn(message, hide) {
       const turn = message.turn;
-      return turn && turn !== message.el && turn.querySelectorAll('[data-message-author-role]').length > 1 ? message.el : turn ?? message.el;
+      const shared = turn && turn !== message.el && turn.querySelectorAll('[data-message-author-role]').length > 1;
+      hide.add(shared ? message.el : turn ?? message.el);
+      if (!shared) for (const actions of this.adapter.adjacentActions?.(message) ?? []) hide.add(actions);
     }
     applyHidden(next) {
       for (const node of this.hidden) if (!next.has(node)) node.removeAttribute('data-lumen-hidden');
@@ -360,7 +388,7 @@ pre{margin:4px 0;padding:8px 10px;max-height:260px;overflow:auto;white-space:pre
         entry.host.style.setProperty('--l-bg', dark ? '#212121' : '#ffffff');
         const ops = segment.items.map((item) => this.toOp(item));
         if (ops.some((op) => op.state === 'running')) live = true;
-        const sig = JSON.stringify([ops.map((op) => [op.id, op.state, op.delivery, op.summary?.exitCode, op.job?.state, op.error]), this.open.get(segment.key)]);
+        const sig = JSON.stringify([ops.map((op) => [op.id, op.state, op.delivery, op.summary?.exitCode, op.job?.state, op.error, op.createdAt, op.startedAt, op.finishedAt, op.deliveredAt]), this.open.get(segment.key)]);
         if (sig !== entry.sig) { entry.sig = sig; this.paint(entry, segment, ops); }
         else this.tick(entry, ops);
       }
@@ -390,8 +418,8 @@ pre{margin:4px 0;padding:8px 10px;max-height:260px;overflow:auto;white-space:pre
       const head = el('button', root, { type: 'button', class: 'head' + (active ? ' live' : ''), 'aria-expanded': String(open) });
       const mark = el('span', head, { class: 'mark' }); mark.append(WMB.ui.icon('lumen', { size: 16 })); el('span', head, { class: 'brand' }, 'Lumen Link');
       const real = ops.filter((op) => !op.provisional);
-      const span = real.length && real.every((op) => op.createdAt) ? Math.max(...real.map((op) => op.finishedAt ?? Date.now())) - Math.min(...real.map((op) => op.createdAt)) : null;
-      const label = el('span', head, { class: 'title' }, ` · ${active ? 'работает' : count(real.length, 'действие', 'действия', 'действий')}${!active && span != null ? ' · ' + seconds(span) : ''}`);
+      const execution = executionTime(real);
+      const label = el('span', head, { class: 'title' }, ` · ${active ? 'работает' : count(real.length, 'действие', 'действия', 'действий')}${!active && execution != null ? ' · выполнение ' + seconds(execution) : ''}`);
       if (errors && !active) el('span', label, { class: 'err' }, ` · ${count(errors, 'ошибка', 'ошибки', 'ошибок')}`);
       svg('chevron', head).classList.add('chev');
       head.onclick = () => {
@@ -406,6 +434,10 @@ pre{margin:4px 0;padding:8px 10px;max-height:260px;overflow:auto;white-space:pre
       }
       const list = el('ol', root);
       for (const row of rows(ops)) this.row(el('li', list), row, key);
+      const timing = groupTiming(real);
+      if (!active && timing && timing.elapsed !== execution) {
+        el('div', root, { class: 'meta' }, `От первого запроса до последнего результата ${seconds(timing.elapsed)}${timing.between ? ' · между вызовами ' + seconds(timing.between) : ''}`);
+      }
     }
 
     row(parent, row, key) {
@@ -415,7 +447,10 @@ pre{margin:4px 0;padding:8px 10px;max-height:260px;overflow:auto;white-space:pre
       const id = `${key}:${first.id}`;
       const details = el('details', parent, { class: 'row' + (fail ? ' fail' : '') + (op.state === 'approval' ? ' wait' : '') });
       details.open = this.details.has(id);
-      details.addEventListener('toggle', () => { if (details.open) { this.details.add(id); this.fill(body, row); } else this.details.delete(id); });
+      details.addEventListener('toggle', () => {
+        if (this.destroyed || !details.isConnected) return;
+        if (details.open) { this.details.add(id); this.fill(body, row); } else this.details.delete(id);
+      });
       const summary = el('summary', details);
       const mark = el('span', summary, { class: 'state' });
       if (anyActive && op.state === 'running') el('span', mark, { class: 'spin', role: 'img', 'aria-label': 'выполняется' });
@@ -423,8 +458,8 @@ pre{margin:4px 0;padding:8px 10px;max-height:260px;overflow:auto;white-space:pre
       const title = row.group ? groupTitle(row.ops) : describe(op);
       const suffix = row.group ? null : outcome(op);
       el('span', summary, { class: 'title' }, title + (suffix ? ` · ${suffix}` : '') + (anyActive && op.state === 'running' ? '…' : ''));
-      const time = row.ops.reduce((sum, o) => sum + (duration(o) ?? 0), 0);
-      const meta = el('span', summary, { class: 'meta', 'data-elapsed': first.id }, time ? seconds(time) : '');
+      const time = executionTime(row.ops);
+      const meta = el('span', summary, { class: 'meta', 'data-elapsed': first.id }, time == null ? '' : seconds(time));
       meta.dataset.ops = row.ops.map((o) => o.id).join(' ');
       const body = el('div', details, { class: 'body' });
       if (details.open) this.fill(body, row);
@@ -459,7 +494,11 @@ pre{margin:4px 0;padding:8px 10px;max-height:260px;overflow:auto;white-space:pre
       const tech = el('details', body); el('summary', tech, {}, 'Технические данные');
       tech.addEventListener('toggle', () => {
         if (!tech.open || tech.childElementCount > 1) return;
-        el('pre', tech, {}, JSON.stringify({ server: op.server ?? 'gpt_agent', name: op.name, arguments: a, state: op.state, delivery: op.delivery, id: op.id }, null, 2));
+        const timings = op.createdAt == null ? {} : { timingMs: {
+          beforeStart: interval(op.createdAt, op.startedAt), execution: interval(op.startedAt, op.finishedAt),
+          untilDeliveryConfirmed: interval(op.finishedAt, op.deliveredAt),
+        } };
+        el('pre', tech, {}, JSON.stringify({ server: op.server ?? 'gpt_agent', name: op.name, arguments: a, state: op.state, delivery: op.delivery, id: op.id, ...timings }, null, 2));
         if (s.text) el('pre', tech, {}, s.text);
       });
     }

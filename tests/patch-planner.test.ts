@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -70,4 +70,38 @@ test("patch planner blocks deletion, stale context and paths outside the workspa
       { "actual.txt": hash("actual\n") }
     ), /context was not found|context does not match/);
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("nested patch targets accept the read path and Windows hash keys", async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "gpt-agent-patch-keys-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await mkdir(path.join(directory, "docs"));
+  const file = path.join(directory, "docs", "note.txt");
+  const before = "first\r\nsecond\r\n";
+  await writeFile(file, before);
+  const { workspace, planner, changes } = await setup(directory);
+  const read = await workspace.readFile("docs/note.txt");
+  const patch = "*** Begin Patch\n*** Update File: docs/note.txt\n@@\n-first\n+new\n*** End Patch";
+  const windowsKey = "docs\\note.txt";
+  await assert.rejects(planner.prepare(patch, { [windowsKey]: hash("stale") }), /exact sha256/);
+  await assert.rejects(planner.prepare(patch, { [read.path]: read.sha256, [windowsKey]: hash("stale") }), /conflicting/i);
+  await assert.rejects(planner.prepare("*** Add File: docs/new.txt\n+new", { "docs\\new.txt": read.sha256 }), /new file/);
+  for (const key of [read.path, windowsKey]) {
+    const preview = await planner.prepare(patch, { [key]: read.sha256 });
+    await changes.apply(String(preview.changeSetId));
+    assert.equal(await readFile(file, "utf8"), "new\r\nsecond\r\n");
+    await writeFile(file, before);
+  }
+});
+
+test("unified patch content can contain patch markers and trailing blanks", async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "gpt-agent-patch-text-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { planner, changes } = await setup(directory);
+  const file = path.join(directory, "note.txt");
+  await writeFile(file, "before\n");
+  const patch = "--- a/note.txt\n+++ b/note.txt\n@@ -1 +1 @@\n-before\n+example: *** Begin Patch  \n";
+  const preview = await planner.prepare(patch, { "note.txt": hash("before\n") });
+  await changes.apply(String(preview.changeSetId));
+  assert.equal(await readFile(file, "utf8"), "example: *** Begin Patch  \n");
 });

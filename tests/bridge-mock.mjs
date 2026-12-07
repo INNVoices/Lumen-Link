@@ -1,10 +1,11 @@
 // Synthetic Agent Bridge MCP over stdio (newline-delimited JSON-RPC), same tool names and input schemas as the
 // real bridge 0.6.0 queue tools. No annotations, like an unannotated server. Every call is appended to LOG.
-import {appendFileSync} from 'node:fs';
+import {appendFileSync, existsSync, readFileSync, unlinkSync} from 'node:fs';
 import {createInterface} from 'node:readline';
 // Arguments, not environment: the upstream process gets Lumen Link's minimal environment.
 const LOG = process.argv[2], LEASE_SEC = Number(process.argv[3] || 360);
-const log = (entry) => { if (LOG) appendFileSync(LOG, JSON.stringify({at: Date.now(), ...entry}) + '\n'); };
+const CONTROL = process.argv[4]; // Optional, one-shot fault selected by the test.
+const log = (entry) => { if (LOG) appendFileSync(LOG, JSON.stringify({at: Date.now(), pid: process.pid, ...entry}) + '\n'); };
 const obj = (properties, required = []) => ({type: 'object', additionalProperties: false, properties, required});
 const s = {type: 'string'}, i = {type: 'integer'}, b = {type: 'boolean'};
 const tools = [
@@ -55,6 +56,16 @@ createInterface({input: process.stdin}).on('line', (line) => {
   if (m.method === 'tools/call') {
     const {name, arguments: args = {}} = m.params ?? {};
     log({name, args});
+    if (CONTROL && existsSync(CONTROL)) {
+      const fault = JSON.parse(readFileSync(CONTROL, 'utf8'));
+      if (fault.tool === name) {
+        unlinkSync(CONTROL);
+        if (fault.action === 'forget') registered = null;
+        if (fault.action === 'lose-reply') { call(name, args); process.exit(0); }
+        if (fault.action === 'error') return send({jsonrpc: '2.0', id: m.id, result: {content: [{type:'text', text:fault.message}], isError: true}});
+        if (fault.action === 'unconfirmed') return send({jsonrpc: '2.0', id: m.id, result: {content: [{type:'text',text:'{}'}]}});
+      }
+    }
     try { return send({jsonrpc: '2.0', id: m.id, result: {content: [{type: 'text', text: JSON.stringify(call(name, args))}]}}); }
     catch (e) { return send({jsonrpc: '2.0', id: m.id, result: {content: [{type: 'text', text: e.message}], isError: true}}); }
   }

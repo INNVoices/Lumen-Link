@@ -421,8 +421,10 @@
     return false;
   };
   /** Vacía el cuadro de texto avisando al framework de la página. Devuelve true si quedó vacío. */
-  dom.clear = async (el) => {
+  dom.clear = async (el, expectedText) => {
     el.focus();
+    const unchanged = () => expectedText === undefined || dom.getText(el) === expectedText;
+    if (!unchanged()) return false;
     if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
       const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, '');
@@ -436,7 +438,7 @@
     selection.addRange(range);
     document.execCommand('delete');
     await WMB.sleep(40);
-    if (dom.getText(el).trim()) {
+    if (dom.getText(el).trim() && unchanged()) {
       el.textContent = '';
       el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContent' }));
     }

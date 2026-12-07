@@ -229,31 +229,56 @@
      * technical message; `el` is the element that carries the role.
      */
     messages() {
-      // querySelectorAll already returns document order; only the legacy markup can nest containers.
+      const current = Array.from(document.querySelectorAll(SEL.current)).filter((el) => !owned(el));
       let nodes = Array.from(document.querySelectorAll(SEL.message)).filter((el) => !owned(el));
-      if (!nodes.length) {
-        const current = Array.from(document.querySelectorAll(SEL.current)).filter((el) => !owned(el));
-        if (current.length) {
-          return current.filter((el) => !current.some((other) => other !== el && other.contains(el))).map((el) => {
-            const assistant = el.hasAttribute('data-response-body');
-            const ids = el.closest('[data-chatgpt-search-message-ids]')?.getAttribute('data-chatgpt-search-message-ids')?.trim().split(/\s+/)[0];
-            // The row that holds this message and its sr-only role heading, never the shared user+assistant turn.
-            const unit = assistant ? el.closest('[data-chatgpt-assistant-response]') : el.closest('[data-accepted-prompt-id], [data-chatgpt-search-unit-key]');
-            const row = unit?.parentElement?.querySelector(':scope > h4[data-conversation-role], :scope > [data-conversation-role]') ? unit.parentElement : unit;
-            return { el, role: assistant ? 'assistant' : 'user', messageId: (assistant ? el.getAttribute('data-response-body') : null) || ids || null, turn: row ?? el };
-          });
-        }
+      if (current.length) {
+        // During remount old and new rows can coexist. Prefer the current body where the same row has both markers.
+        const units = '[data-chatgpt-assistant-response], [data-accepted-prompt-id]';
+        nodes = nodes.filter((el) => !el.querySelector(SEL.current) && !el.closest(units)?.querySelector(SEL.current));
+        nodes.push(...current.filter((el) => !el.parentElement?.closest(SEL.current)));
+        nodes.sort(inDocumentOrder);
       }
       if (!nodes.length) {
         const legacy = Array.from(document.querySelectorAll(SEL.legacyTurn)).filter((el) => !owned(el));
         nodes = legacy.filter((el) => !legacy.some((other) => other !== el && other.contains(el)));
       }
       return nodes.map((el) => {
+        if (el.matches(SEL.current)) {
+          const assistant = el.hasAttribute('data-response-body');
+          const ids = el.closest('[data-chatgpt-search-message-ids]')?.getAttribute('data-chatgpt-search-message-ids')?.trim().split(/\s+/)[0];
+          const unit = assistant ? el.closest('[data-chatgpt-assistant-response]') : el.closest('[data-accepted-prompt-id], [data-chatgpt-search-unit-key]');
+          const role = assistant ? 'assistant' : 'user';
+          const parent = unit?.parentElement;
+          const row = parent?.querySelector(`:scope > [data-conversation-role="${role}"]`) && parent.querySelectorAll(SEL.current).length === 1 ? parent : unit;
+          return { el, role, messageId: (assistant ? el.getAttribute('data-response-body') : null) || ids || null, turn: row ?? el };
+        }
         const role = el.getAttribute('data-message-author-role') || el.getAttribute('data-turn') || 'assistant';
         const holder = el.closest('[data-message-id]') ?? el.querySelector('[data-message-id]');
         const turn = el.closest(SEL.turn) ?? el;
         return { el, role, messageId: holder?.getAttribute('data-message-id') || el.getAttribute('data-turn-id') || null, turn: turn.contains(el) ? turn : el };
       });
+    }
+
+    /** Native message actions can mount beside the response or beside its wrapper, outside the folded row. */
+    adjacentActions(message) {
+      const boundary = message.el.closest('[data-turn-key]') ?? message.el.closest('[data-talvt-turn-state]') ?? message.el.closest(SEL.turn);
+      const actions = [];
+      if (!boundary?.contains(message.turn)) return actions;
+      for (let row = message.turn; row !== boundary; row = row.parentElement) {
+        for (let next = row.nextElementSibling; next; next = next.nextElementSibling) {
+          if (next.matches(ANY_MESSAGE) || next.querySelector(ANY_MESSAGE)) return actions;
+          // Some builds expose only accessible names. Require the copy + feedback pair to identify those bars.
+          const selector = 'button[data-testid$="-turn-action-button"]';
+          let bar = next.matches(selector) || Boolean(next.querySelector(selector));
+          if (!bar) {
+            const labels = Array.from(next.querySelectorAll('button[aria-label]'), (button) => button.getAttribute('aria-label').trim());
+            bar = labels.some((label) => /^(?:copy(?: response)?|(?:с)?копировать(?: ответ)?)$/i.test(label)) &&
+              labels.some((label) => /^(?:(?:good|bad) response|(?:хороший|плохой) ответ|(?:не )?нравится)$/i.test(label));
+          }
+          if (bar && !extractText(next).trim() && !next.querySelector('img, video, audio, canvas, iframe')) actions.push(next);
+        }
+      }
+      return actions;
     }
 
     /**
@@ -320,8 +345,8 @@
     }
 
     /**
-     * The single DOM observer of the page. Subscribers receive the set of changed messages (or `null` when the
-     * page structure changed). Mutations made by the extension itself never wake anybody.
+     * The single DOM observer of the page. Subscribers receive changed messages, including in a batch with structural edits,
+     * or `null` for a structural change alone. Mutations made by the extension itself never wake anybody.
      */
     watch(fn) {
       this.#watchers.add(fn);
@@ -334,12 +359,12 @@
             const nodes = [...record.addedNodes, ...record.removedNodes];
             if (record.type === 'childList' && nodes.length && nodes.every(owned)) continue;
             const el = record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
-            const message = el?.closest?.(ANY_MESSAGE) ?? null;
+            const message = el?.closest?.(SEL.current) ?? el?.closest?.(SEL.message) ?? el?.closest?.(SEL.legacyTurn);
             if (message) dirty.add(message);
             else if (record.type === 'childList' && nodes.some((n) => n.nodeType === Node.ELEMENT_NODE)) structural = true;
           }
           if (!dirty.size && !structural) return;
-          for (const watcher of this.#watchers) { try { watcher(structural ? null : dirty); } catch { /* one subscriber must not stop others */ } }
+          for (const watcher of this.#watchers) { try { watcher(dirty.size ? dirty : null); } catch { /* one subscriber must not stop others */ } }
         });
         this.#observer.observe(document.body, { childList: true, subtree: true, characterData: true });
       }

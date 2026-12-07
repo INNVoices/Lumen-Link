@@ -3,11 +3,12 @@
 //   FIXTURE  — https://chatgpt.com/* is served from tests/panel-preview.html (ChatGPT-like DOM, not ChatGPT).
 //   LIVE UI  — the real chatgpt.com home page, logged out, observed only: nothing is typed or sent.
 // Usage: node tests/acceptance/run.mjs [--no-live]   → screenshots and report in .packaging/acceptance/after/
-import {chromium} from 'playwright';
+import {createRequire} from 'node:module';
+const {chromium} = createRequire(new URL('../../harness/package.json', import.meta.url))('playwright');
 import {cpSync,mkdirSync,readFileSync,writeFileSync,existsSync,mkdtempSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..','..');
 const out=path.join(root,'.packaging','acceptance','after');mkdirSync(out,{recursive:true});
 const work=mkdtempSync(path.join(os.tmpdir(),'lumen-accept-'));const ext=path.join(work,'extension');
@@ -19,7 +20,7 @@ if(process.argv.includes('--source')){
   cpSync(path.join(root,'scripts','native','native-background.js'),path.join(ext,'background','background.js'));
   writeFileSync(path.join(ext,'background','build-info.js'),'export const revision="source";\n');
   const manifest=JSON.parse(readFileSync(path.join(vendor,'manifest.json'),'utf8'));manifest.permissions=['storage','nativeMessaging','alarms'];manifest.host_permissions=['https://chatgpt.com/*'];writeFileSync(path.join(ext,'manifest.json'),JSON.stringify(manifest,null,2));
-  const constants=await import(new URL('file:///'+path.join(vendor,'shared','constants.js').split(path.sep).join('/')).href);
+  const constants=await import(pathToFileURL(path.join(vendor,'shared','constants.js')).href);
   writeFileSync(path.join(ext,'shared','constants.js'),`export const STORAGE_KEYS=${JSON.stringify(constants.STORAGE_KEYS)};
 export const PERMISSIONS=${JSON.stringify(constants.PERMISSIONS)};
 export const DEFAULT_SETTINGS=${JSON.stringify({...constants.DEFAULT_SETTINGS,language:'ru',autoDiscover:false})};

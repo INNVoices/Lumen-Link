@@ -330,6 +330,9 @@
 
     async #sendToolResult(text, { autoSend = true, settleMs = 0, deliveryId = null, isCurrent = () => true } = {}) {
       if (!autoSend) this.maskComposer(false); // the user sends it manually: it must stay readable
+      const submissionPath = location.pathname;
+      const received = () => Boolean(deliveryId && location.pathname === submissionPath && WMB.deliveryReceipt(deliveryId));
+      if (autoSend && isCurrent() && received()) return { ok: true };
       const composer = await WMB.waitFor(() => this.getComposer(), { timeout: 5000 });
       if (!composer) return { ok: false, error: tr('ad.noComposer') };
       if (!isCurrent() || this.isStreaming() || WMB.dom.getText(composer).trim()) {
@@ -348,10 +351,10 @@
 
       // v1.7.0: hasta 3 envíos automáticos, cada uno con un método distinto (botón -> Enter + botón -> Ctrl+Enter / formulario).
       // En cada intento se comprueba que el texto SALIÓ del cuadro; si ya no está, el chat lo consumió y no se reenvía.
-      const submissionPath = location.pathname;
       const marker = this.#marker(text);
       let sent = false;
       for (let n = 1; n <= 3 && !sent; n += 1) {
+        if (received()) { sent = true; break; }
         if (n > 1) {
           await WMB.sleep(1200); // v1.7.1: margen para chats lentos; reenviar sin esperar duplicaba el mensaje (otro eco)
           const now = this.getComposer();
@@ -360,11 +363,19 @@
         }
         const token = n === 3 && this.options.focusFallback && WMB.isBackground() ? await WMB.bg({ type: 'FOCUS_TAB' }) : null;
         if (token) await WMB.sleep(800);
-        sent = (await this.#attemptSend(n, n === 1 && settleMs ? 30_000 : 4000, () => { const current=this.getComposer(); return isCurrent() && current && this.#norm(WMB.dom.getText(current)) === this.#norm(text); })) && (await this.#confirmSent(text));
+        const canSend = () => { const current = this.getComposer(); return isCurrent() && current && this.#norm(WMB.dom.getText(current)) === this.#norm(text) && !received(); };
+        const submitted = await this.#attemptSend(n, n === 1 && settleMs ? 30_000 : 4000, canSend);
+        sent = received() || (submitted && await this.#confirmSent(text, received));
         if (token?.prev) WMB.bg({ type: 'RESTORE_FOCUS', prev: token.prev });
       }
       if (sent && deliveryId) {
-        sent = Boolean(await WMB.waitFor(() => location.pathname === submissionPath && WMB.deliveryReceipt(deliveryId), {timeout:8000,interval:100}));
+        sent = Boolean(await WMB.waitFor(received, {timeout:8000,interval:100}));
+        if (sent && this.getComposer() === composer) {
+          const remaining = WMB.dom.getText(composer);
+          if (this.#norm(remaining) === this.#norm(text)) {
+            try { await WMB.dom.clear(composer, remaining); } catch { /* the receipt still confirms delivery */ }
+          }
+        }
       }
       if (sent) this.awaitingSince = Date.now();
       return sent ? { ok: true } : { ok: false, unconfirmed: Boolean(deliveryId && this.getComposer() && !WMB.dom.getText(this.getComposer()).trim()), error: tr('ad.sendFail') };
@@ -375,11 +386,11 @@
      * v1.7.0: «está generando» ya NO basta (podía ser la respuesta anterior); si el resultado seguía dentro del cuadro,
      * se daba por enviado y el siguiente resultado se pegaba a continuación (acumulación).
      */
-    async #confirmSent(text) {
+    async #confirmSent(text, received) {
       const marker = this.#marker(text);
       return Boolean(await WMB.waitFor(() => {
         const composer = this.getComposer();
-        if (!composer) return true; // el cuadro se recreó: el chat ya lo consumió
+        if (!composer || received()) return true; // The sent bubble can appear before React clears the composer.
         const current = this.#norm(WMB.dom.getText(composer));
         return current.trim().length < 10 || !marker || !current.includes(marker);
       }, { timeout: 8000, interval: 250 }));
@@ -422,7 +433,7 @@
       }
       press({ ctrlKey: true });
       if (await WMB.waitFor(consumed, { timeout: 900, interval: 150 })) return true;
-      try { composer.closest('form')?.requestSubmit?.(); } catch { /* noop */ }
+      if (canSend()) { try { composer.closest('form')?.requestSubmit?.(); } catch { /* noop */ } }
       if (await WMB.waitFor(consumed, { timeout: 900, interval: 150 })) return true;
       clickButton();
       return true;

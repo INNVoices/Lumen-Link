@@ -91,12 +91,12 @@ test('1: a result is never attached or sent into another chat after a wait',asyn
 
 test('a result left in the composer by Lumen itself is submitted once the chat is idle; drafts never are',async()=>{
  const head='[MCP_RESULT server="gpt_agent" tool="workspace_read_file" status="ok"]\n[GPT_AGENT_DELIVERY:op_stuck]\n{"ok":true}';
- const run=async({text,streaming=false,entries=[{id:'op_stuck',context:{chat:'chat'}}]})=>{
+ const run=async({text,streaming=false,entries=[{id:'op_stuck',context:{chat:'chat'}}],alreadyReceived=false,receiptOnSubmit=true,currentTurn=true,autoSend=true})=>{
   const box={text},log=[];
-  const c={flushingTransport:false,injecting:false,state:{settings:{bridgeEnabled:true}},OWN_TRANSPORT:/^\s*\[MCP_RESULT [^\]\n]*\]\s*\[GPT_AGENT_DELIVERY:([A-Za-z0-9_.:-]+)\]/,
+   const c={flushingTransport:false,injecting:false,state:{settings:{bridgeEnabled:true,autoSend}},OWN_TRANSPORT:/^\s*\[MCP_RESULT [^\]\n]*\]\s*\[GPT_AGENT_DELIVERY:([A-Za-z0-9_.:-]+)\]/,
    adapter:{getComposer:()=>box,isStreaming:()=>streaming,submit:async(t,can)=>{if(!can())return false;log.push('submit');box.text='';return true;}},
    WMB:{dom:{getText:b=>b.text},waitFor:async f=>f()},send:async m=>{log.push(m.type+(m.id?':'+m.id:''));return m.type==='PENDING_RESULTS'?{entries}:{ok:true};},
-   deliveryContext:()=>({chat:'chat'}),deliverySeen:id=>id==='op_stuck',widget:{clearDeliveryError(){}}};
+   deliveryContext:()=>({chat:'chat'}),sameDeliveryContext:()=>currentTurn,deliverySeen:id=>id==='op_stuck'&&(alreadyReceived||(receiptOnSubmit&&log.includes('submit'))),widget:{clearDeliveryError(){}}};
   const flushed=await actual('flushOwnTransport',c)();return {flushed,log,left:box.text};
  };
  const own=await run({text:head});assert.equal(own.flushed,true);assert.deepEqual(own.log,['PENDING_RESULTS','submit','ACK_RESULT:op_stuck']);
@@ -104,6 +104,11 @@ test('a result left in the composer by Lumen itself is submitted once the chat i
  const foreign=await run({text:head,entries:[{id:'op_other',context:{chat:'chat'}}]});assert.equal(foreign.flushed,false);assert.ok(!foreign.log.includes('submit'));
  const otherChat=await run({text:head,entries:[{id:'op_stuck',context:{chat:'elsewhere'}}]});assert.equal(otherChat.flushed,false);
  const busy=await run({text:head,streaming:true});assert.equal(busy.flushed,false);assert.deepEqual(busy.log,[]);
+ const received=await run({text:head,alreadyReceived:true});assert.deepEqual(received.log,['PENDING_RESULTS','ACK_RESULT:op_stuck'],'Receipt already visible: do not click again');
+ const missing=await run({text:head,receiptOnSubmit:false});assert.equal(missing.flushed,false);assert.ok(!missing.log.includes('ACK_RESULT:op_stuck'),'Empty composer alone does not prove delivery');
+ for(const options of [{currentTurn:false},{autoSend:false}]) {
+  const held=await run({text:head,...options});assert.equal(held.flushed,false);assert.ok(!held.log.includes('submit'));
+ }
 });
 
 test('a result ChatGPT did not take yet is re-submitted within seconds; the error shows only when every retry fails',async()=>{
@@ -114,9 +119,25 @@ test('a result ChatGPT did not take yet is re-submitted within seconds; the erro
    WMB:{sleep:async()=>{},t:k=>k,dom:{getText:b=>b.text}},adapter:{name:'ChatGPT',getComposer:()=>box},
    flushOwnTransport:async()=>{const ok=results[n++]??false;if(ok)box.text='';return ok;}};
   const ui={log:(k,m)=>logs.push(k+':'+m),setActivity:a=>activity.push(a)};
-  const ok=await actual('retryOwnTransport',c)(ui,'send failed');return {ok,logs,tries:n,activity};
+  const ok=await actual('retryOwnTransport',c)(ui,'send failed','op_x');return {ok,logs,tries:n,activity};
  };
  const late=await run([false,false,true]);assert.equal(late.ok,true);assert.equal(late.tries,3);assert.deepEqual(late.logs,['ok:cb.sentTo']);assert.equal(late.activity.at(-1),null);
  const never=await run([false,false,false,false]);assert.equal(never.ok,false);assert.equal(never.tries,4);assert.deepEqual(never.logs,['err:send failed']);
  const gone=await run([false],{replaced:true});assert.equal(gone.ok,false);assert.equal(gone.tries,1);assert.deepEqual(gone.logs,[],'a draft that replaced the result is never touched or reported as an error');
+});
+
+test('delivery stays pending while the owned result is queued for a submit retry',async()=>{
+ const id='op_retry',box={text:''},log=[],retried=[];
+ const ctx={chat:'chat',conversation:'c_test'};
+ const c={uiFor:()=>({log:(kind,msg)=>log.push([kind,msg]),setActivity(){}}),
+  state:{settings:{autoSend:true,maxResultChars:100},tools:[]},
+  send:async()=>({ok:true}),sameDeliveryContext:()=>true,paceDelivery:async()=>{},
+  adapter:{getComposer:()=>box,isStreaming:()=>false,sendToolResult:async text=>{box.text=text;return {ok:false,error:'not yet'};}},
+  WMB:{dom:{getText:b=>b.text},planResult:()=>({files:[],build:()=>'[MCP_RESULT server="g" tool="workspace_info" status="ok"]\n{}\n[/MCP_RESULT]'})},
+  OWN_TRANSPORT:/^\s*\[MCP_RESULT [^\]\n]*\]\s*\[GPT_AGENT_DELIVERY:([A-Za-z0-9_.:-]+)\]/,
+  retryOwnTransport:async(_ui,error,id)=>retried.push([error,id]),lastDeliveredAt:0};
+ const r=await actual('deliver',c)({slug:'g'},{name:'workspace_info'},{status:'ok',text:'{}'},{id,context:ctx});
+ assert.equal(r.deferred,true);
+ assert.deepEqual(retried,[['not yet',id]]);
+ assert.equal(log.length,0);
 });

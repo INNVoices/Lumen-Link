@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   check:
+    timeout-minutes: 20
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -19,3 +20,15 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      - name: Install browser harness
+        run: npm ci --prefix harness
+      - name: Install harness Chromium
+        id: chromium
+        run: npm run --prefix harness browsers
+      - name: Build the unpacked Windows host and extension
+        run: npm run --prefix harness stage
+      - name: Verify native messaging and the full task cycle
+        run: npm run --prefix harness e2e -- s1basic s13workflow
+      - name: Accept the extension UI on a synthetic ChatGPT page
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        run: npm run acceptance -- --source --no-live
