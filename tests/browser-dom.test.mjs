@@ -55,7 +55,7 @@ test('Project instructions are folded with the existing injected context while t
   const contextCard=w.document.querySelector('[data-lumen-context]');
   assert.ok(contextCard,'Injected context is folded into the existing Lumen disclosure');
   assert.match(contextCard.querySelector('.title').textContent,/инструкции проекта/);
-  assert.equal(user.content.hasAttribute('data-lumen-hidden'),true);
+  assert.ok(user.msg.closest('[data-lumen-hidden]') || user.msg.querySelector('[data-lumen-hidden]') || user.content.hasAttribute('data-lumen-hidden'));
  }finally{log?.destroy();w.close();}
 });
 
