@@ -66,6 +66,7 @@ async function snapshot(conversation,chat=null){const s=await settings();const f
  const connected=client.status==='connected';let workspaceRoot=null,tools=0;
  if(connected&&conversation){try{workspaceRoot=(await client.conversation(conversation)).workspaceRoot??null;}catch{/* cached binding below */}}
  if(!workspaceRoot&&conversation){try{workspaceRoot=(await getConversation(conversation)).conversation.workspaceRoot??null;}catch{/* no project binding yet */}}
+ if(workspaceRoot&&conversation){try{const cached=(await getConversation(conversation)).conversation.workspaceRoot??null;if(cached!==workspaceRoot)await setWorkspaceCache(conversation,workspaceRoot);}catch{/* snapshot remains usable */}}
  if(workspaceRoot)tools=client.toolsByRoot.get(workspaceRoot)?.length??0;
  const projectInstructions=workspaceRoot?await getProjectInstructions(workspaceRoot):{text:'',updatedAt:null,hasInstructions:false};
  const running=conversation?busyIn(conversation):0;
