@@ -262,40 +262,25 @@
     /** Native message actions can mount beside the response or beside its wrapper, outside the folded row. */
     adjacentActions(message) {
       const boundary = message.el.closest('[data-turn-key]') ?? message.el.closest('[data-talvt-turn-state]') ?? message.el.closest(SEL.turn);
-      const actions = new Set();
-      if (!boundary?.contains(message.turn)) return [];
-
-      const isActionBar = (node) => {
-        // Some builds expose stable test ids; others expose only accessible names.
-        const selector = 'button[data-testid$="-turn-action-button"]';
-        let bar = node.matches(selector) || Boolean(node.querySelector(selector));
-        if (!bar) {
-          const labels = Array.from(node.querySelectorAll('button[aria-label]'), (button) => button.getAttribute('aria-label').trim());
-          bar = labels.some((label) => /^(?:copy(?: response)?|(?:с)?копировать(?: ответ)?)$/i.test(label)) &&
-            labels.some((label) => /^(?:(?:good|bad) response|(?:хороший|плохой) ответ|(?:не )?нравится)$/i.test(label));
-        }
-        return bar && !extractText(node).trim() && !node.querySelector('img, video, audio, canvas, iframe');
-      };
-
-      // First inspect action rows mounted beside the message, but still inside its turn.
-      for (let row = message.turn; row && row !== boundary; row = row.parentElement) {
+      const actions = [];
+      if (!boundary?.contains(message.turn)) return actions;
+      for (let row = message.turn; row !== boundary; row = row.parentElement) {
         for (let next = row.nextElementSibling; next; next = next.nextElementSibling) {
-          if (next.matches(ANY_MESSAGE) || next.querySelector(ANY_MESSAGE)) break;
-          if (isActionBar(next)) actions.add(next);
+          if (next.matches(ANY_MESSAGE) || next.querySelector(ANY_MESSAGE)) return actions;
+          // Some builds expose only accessible names. Require the copy + feedback pair to identify those bars.
+          const selector = 'button[data-testid$="-turn-action-button"]';
+          let bar = next.matches(selector) || Boolean(next.querySelector(selector));
+          if (!bar) {
+            const labels = Array.from(next.querySelectorAll('button[aria-label]'), (button) => button.getAttribute('aria-label').trim());
+            bar = labels.some((label) => /^(?:copy(?: response)?|(?:с)?копировать(?: ответ)?)$/i.test(label)) &&
+              labels.some((label) => /^(?:(?:good|bad) response|(?:хороший|плохой) ответ|(?:не )?нравится)$/i.test(label));
+          }
+          if (bar && !extractText(next).trim() && !next.querySelector('img, video, audio, canvas, iframe')) actions.push(next);
         }
       }
-
-      // ChatGPT also mounts response actions as siblings of the complete turn wrapper.
-      // Only assistant responses own this outer toolbar: a user result may share its turn with a visible final answer.
-      if (message.role === 'assistant') {
-        for (let next = boundary.nextElementSibling; next; next = next.nextElementSibling) {
-          if (next.matches(ANY_MESSAGE) || next.querySelector(ANY_MESSAGE) ||
-              next.matches('[data-turn-key], [data-talvt-turn-state]')) break;
-          if (isActionBar(next)) actions.add(next);
-        }
-      }
-      return [...actions];
+      return actions;
     }
+
     /**
      * Element that holds the text of a user message. Known markup first; otherwise the deepest element that alone
      * carries the whole message text (no dependency on one class name). null = unknown structure → nothing is folded.
