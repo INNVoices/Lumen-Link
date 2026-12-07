@@ -493,7 +493,7 @@ time{font-size:12px;color:var(--l-fg-3);flex:none;font-variant-numeric:tabular-n
       element('div', 'Проект этого чата', workspaceText, {class: 'caption'});
       element('span', project || 'Выберите папку', workspaceText, {class: 'value workspace-name', title: m.bridge?.workspaceRoot || ''});
       const choose = this.button(project ? 'Сменить' : 'Выбрать', () => this.handlers.onChooseWorkspace?.(), workspace, 'project');
-      choose.disabled = !!m.bridgeBusy || !m.bridge?.launcherOnline; choose.title = 'Выбрать папку проекта для этого чата. Уже запущенные команды продолжат работу в своей папке.';
+      choose.disabled = !!m.bridgeBusy || !!m.projectContextBusy || !m.bridge?.launcherOnline; choose.title = 'Выбрать папку проекта для этого чата. Уже запущенные команды продолжат работу в своей папке.';
 
       const savedInstructions = m.projectInstructions?.text ?? '';
       const instructionsState = this.projectInstructionsStatus === 'saving' ? 'Сохранение…'
@@ -508,6 +508,7 @@ time{font-size:12px;color:var(--l-fg-3);flex:none;font-variant-numeric:tabular-n
         element('p', 'Эти правила добавляются к каждому вашему сообщению в этом проекте, включая сообщения из очереди. Они не меняют разрешения и доступ к инструментам.', instructionsBody, {class: 'project-state'});
         const editor = element('textarea', null, instructionsBody, {rows: '5', maxlength: '8000', 'aria-label': 'Инструкции проекта', placeholder: 'Например:\n• Сначала изучай связанные файлы и тесты\n• Не запускай тяжёлую сборку без отдельного разрешения\n• В отчёте указывай точные проверки и результаты'});
         editor.value = this.projectInstructionsDraft;
+        editor.disabled = Boolean(m.projectContextBusy);
         editor.spellcheck = true;
         const meta = element('div', '', instructionsBody, {class: 'project-meta'});
         const count = element('span', `${editor.value.length.toLocaleString('ru-RU')} / 8 000`, meta);
@@ -542,8 +543,8 @@ time{font-size:12px;color:var(--l-fg-3);flex:none;font-variant-numeric:tabular-n
           }
           this.render();
         }, actions, 'project-instructions-clear', null, 'quiet');
-        save.disabled = !this.projectInstructionsDirty || this.projectInstructionsStatus === 'saving';
-        clear.disabled = (!this.projectInstructionsDraft && !savedInstructions) || this.projectInstructionsStatus === 'saving';
+        save.disabled = !this.projectInstructionsDirty || this.projectInstructionsStatus === 'saving' || Boolean(m.projectContextBusy);
+        clear.disabled = (!this.projectInstructionsDraft && !savedInstructions) || this.projectInstructionsStatus === 'saving' || Boolean(m.projectContextBusy);
         editor.oninput = () => {
           this.projectInstructionsDraft = editor.value;
           this.projectInstructionsDirty = editor.value !== savedInstructions;
