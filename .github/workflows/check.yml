@@ -21,35 +21,26 @@ jobs:
       - run: npm ci
       - run: npm run check
 
-  windows-acceptance:
+  windows-release:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - name: Install browser harness
-        run: npm ci --prefix harness
-      - name: Install harness Chromium
-        id: chromium
-        run: npm run --prefix harness browsers
-      - name: Build the unpacked Windows host and extension
-        run: npm run --prefix harness stage
-      - name: Verify native messaging and the full task cycle
-        run: npm run --prefix harness e2e -- s1basic s13workflow
-      - name: Accept the extension UI on a synthetic ChatGPT page
-        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
-        run: npm run acceptance -- --source --no-live
-      - name: Save synthetic acceptance evidence
-        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+      - name: Build, test and package the complete release with the same BAT used by developers
+        run: cmd /c Build-Release.bat
+      - name: Upload verified installer and unpacked Chrome extension
+        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: windows-acceptance
+          name: lumen-link-release-${{ github.sha }}
           include-hidden-files: true
           path: |
+            .packaging/releases/**
             .harness/run/report.json
             .packaging/acceptance/after
-          retention-days: 7
+          if-no-files-found: error
+          retention-days: 14
