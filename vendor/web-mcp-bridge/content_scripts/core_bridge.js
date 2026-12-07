@@ -855,6 +855,7 @@
     event.preventDefault();
     event.stopImmediatePropagation();
     injecting = true;
+    widget.update({ projectContextBusy: true });
     adapter.maskComposer?.(true);
     const conversationAtSend = currentConversation();
     let leaseId = null, submitted = false;
@@ -894,6 +895,7 @@
         await releaseProjectContext(conversationAtSend, leaseId);
         injecting = false;
         adapter.maskComposer?.(false);
+        widget.update({ projectContextBusy: false });
         if (!submitted) {
           await send({ type: 'CONVERSATION_TASK', conversation: conversationAtSend, state: 'idle' });
           widget.setActivity?.(null);
@@ -939,7 +941,7 @@
     const present = state.tools.length > 0 && hasInstructions();
     const full = Boolean(state.settings.bridgeEnabled && state.settings.autoInject && state.tools.length && (!present || state.forceFull));
     const before = document.querySelectorAll('[data-message-author-role="user"],[data-accepted-prompt-id] [data-user-message-bubble]').length;
-    injecting = true; epoch += 1; callSeq += 1; recentCalls.clear(); noteTempSend(userText);
+    injecting = true; widget.update({ projectContextBusy: true }); epoch += 1; callSeq += 1; recentCalls.clear(); noteTempSend(userText);
     let sent, leaseId = null;
     try {
       const lease = await send({ type: 'PROJECT_CONTEXT_BEGIN', conversation: current });
@@ -953,7 +955,7 @@
       adapter.markActivity();
       sent = await adapter.sendToolResult(message, { autoSend: true, isCurrent: () => currentConversation() === current });
     } catch (error) { sent = { ok: false, error: error.message }; }
-    finally { await releaseProjectContext(current, leaseId); injecting = false; }
+    finally { await releaseProjectContext(current, leaseId); injecting = false; widget.update({ projectContextBusy: false }); }
     if (!sent?.ok) return { state: 'failed', error: sent?.error ?? null };
     if (full) { sessionStorage.setItem(INJECT_KEY, WMB.toolsSignature(state.tools)); resetTurns(); state.forceFull = false; }
     const norm = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
