@@ -30,7 +30,7 @@
 
 ### 1.1 Автопрокрутка ChatGPT, включая фоновые вкладки
 
-**Статус: USER_APPROVED_BACKLOG. Реализации в проверенном снимке не подтверждено.**
+**Статус: USER_APPROVED_BACKLOG + IMPLEMENTATION_IN_PROGRESS. Реализация находится в feature branch; acceptance ещё не завершена.**
 
 Пользователь запросил автопрокрутку вывода/ленты ChatGPT, в том числе когда вкладка чата не находится в фокусе.
 
@@ -129,7 +129,7 @@ Lumen создаёт собственный work-log host с маркером **
 
 ### 1.2 Постоянные инструкции/мини-правила для каждого проекта
 
-**Статус: USER_APPROVED_BACKLOG. Реализации поля Project Instructions в проверенном снимке не подтверждено.**
+**Статус: USER_APPROVED_BACKLOG + IMPLEMENTATION_IN_PROGRESS. Реализация находится в feature branch; acceptance ещё не завершена.**
 
 Пользователь хочет при добавлении/выборе проекта задать несколько строк дополнительного контекста и правил, которые ChatGPT будет получать при работе именно с этим проектом.
 
@@ -597,9 +597,9 @@ Tools/Perf/README.md описывает:
 
 | Пункт | Статус | Следующее действие |
 |---|---|---|
-| Автопрокрутка ChatGPT, включая background tabs, без фокуса | USER_APPROVED_BACKLOG | Спроектировать и реализовать с критериями §1.1 |
+| Автопрокрутка ChatGPT, включая background tabs, без фокуса | USER_APPROVED_BACKLOG + IMPLEMENTATION_IN_PROGRESS | Пройти multi-tab/background/manual-scroll/remount acceptance; затем проверить на реальном chatgpt.com |
 | Поломка DOM/UI: исчезающие тела сообщений, прекращение отображения новых сообщений и orphan action toolbars | USER_PROVIDED_EVIDENCE + NEEDS_RUNTIME_VERIFICATION | Воспроизвести в harness с baseline A/B и DOM churn/remount; при следующем проявлении снять безопасный DOM snapshot; провести регрессионные тесты и только затем согласовать минимальный runtime fix |
-| Project Instructions per project, реально model-visible | USER_APPROVED_BACKLOG | Спроектировать injection/storage/isolation; затем E2E |
+| Project Instructions per project, реально model-visible | USER_APPROVED_BACKLOG + IMPLEMENTATION_IN_PROGRESS | Пройти storage/isolation/manual+queue/rename/offline E2E; затем проверить в реальном ChatGPT |
 | Build-Release.bat: installer EXE + unpacked extension из одного commit | USER_APPROVED_BACKLOG + IMPLEMENTATION_IN_PROGRESS | Прогнать Windows BAT end-to-end, проверить SHA/source commit и опубликовать artifact |
 | Ускорение всего обменного контура | USER_APPROVED_DIRECTION | Измерить текущие узкие места, затем адресные изменения |
 | Upstream tool metadata cache | RECOMMENDED_NOT_APPROVED | Проверить SDK TTL/cache на Agent Bridge |
@@ -614,11 +614,12 @@ Tools/Perf/README.md описывает:
 
 ## 9. Приоритеты внедрения
 
-1. **Автопрокрутка** — bounded browser-side UX change, первая утверждённая функция.
-2. **Project Instructions** — спроектировать фактическое model-visible injection и cross-project isolation; после этого реализовать.
-3. **Batching/performance** — сначала получить baseline, затем небольшие оптимизации с доказанным эффектом.
-4. **Task-aware agent loop** — только после отдельного согласования card contract/checkpoint/continuation.
-5. **UE visual QA** — не запускать как отдельную задачу сейчас; сначала проверить подключение существующего L2Build MCP. Полный QA workflow — отдельное будущее решение.
+1. **Автопрокрутка** — довести реализацию до multi-tab/background/remount acceptance и production DOM проверки.
+2. **Project Instructions** — довести model-visible injection, cross-project isolation и manual/queued E2E до PASS.
+3. **Build-Release.bat** — завершить Windows end-to-end build, проверить installer/extension provenance и опубликовать CI artifact.
+4. **Batching/performance** — сначала получить baseline, затем небольшие оптимизации с доказанным эффектом.
+5. **Task-aware agent loop** — только после отдельного согласования card contract/checkpoint/continuation.
+6. **UE visual QA** — не запускать как отдельную задачу сейчас; сначала проверить подключение существующего L2Build MCP. Полный QA workflow — отдельное будущее решение.
 
 ## 10. Связанные документы и источники истины
 
@@ -669,4 +670,4 @@ Tools/Perf/README.md описывает:
 4. При изменении кода обновлять ссылки/снимки и не оставлять устаревшее утверждение как факт.
 5. Не записывать runtime benchmark gains, пока не проведено воспроизводимое измерение.
 
-**Текущий результат консолидации:** runtime-код не изменялся; UE build/cook/game/replay/profiler jobs не запускались. Документ фиксирует требования, source-level findings, пользовательское screenshot evidence и предложения с явным статусом.
+**Текущий статус:** runtime/UI/build changes выполняются в feature branch `feature/autofollow-project-instructions-release-builder`; merge в main и acceptance пока не заявляются. Требования остаются IMPLEMENTATION_IN_PROGRESS до зелёных тестов и проверенных Windows artifacts. UE 5.8 build/cook/game/replay/profiler jobs не запускались.
