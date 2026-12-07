@@ -272,7 +272,9 @@ pre{margin:4px 0;padding:8px 10px;max-height:260px;overflow:auto;white-space:pre
       }
       const hide = new Set();
       for (const { message, canonical } of duplicates) {
-        if (message.turn && message.turn === canonical.turn) hide.add(message.el);
+        const boundary = (item) => item.el.closest('[data-turn-key]') ?? item.el.closest('[data-talvt-turn-state]') ?? item.el.closest(this.adapter.constructor?.SEL?.turn ?? 'article');
+        const sameBoundary = boundary(message) && boundary(message) === boundary(canonical);
+        if ((message.turn && message.turn === canonical.turn) || sameBoundary) hide.add(message.el);
         else this.hideTurn(message, hide);
       }
       const lastAssistant = messages.findLast?.((m) => m.role === 'assistant') ?? [...messages].reverse().find((m) => m.role === 'assistant');
