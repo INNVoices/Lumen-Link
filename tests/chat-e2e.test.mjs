@@ -9,9 +9,6 @@ const manifest=JSON.parse(await readFile(new URL('manifest.json',vendor),'utf8')
 const scripts=await Promise.all(manifest.content_scripts[0].js.map(file=>readFile(new URL(file,vendor),'utf8')));
 
 const store={},pages=[];let toolCalls=0;
-test.after(() => {
-  for (const {w} of pages.splice(0)) w.close();
-});
 const renderedCalls = [];
 const upstream = (name, tool, args) => ({name, args:{server:'agent_bridge', tool, arguments:args}});
 const renderedWorkflow = [
