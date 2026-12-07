@@ -4,6 +4,8 @@ Planned product improvements for Lumen Link. These are design requirements, not 
 
 ## 1. Conversation auto-follow, including background tabs
 
+**Implementation status:** in feature branch `feature/autofollow-project-instructions-release-builder`; automated and real-site acceptance still pending.
+
 **Goal:** keep the newest assistant output visible while a response is being generated, even when the ChatGPT conversation tab is not the active browser tab.
 
 ### Expected behavior
@@ -33,6 +35,8 @@ A background tab can be throttled or suspended by the browser. The feature must 
 - No regression to message parsing, queue delivery, or the compact Lumen panel.
 
 ## 2. Per-project instructions and notes
+
+**Implementation status:** in feature branch `feature/autofollow-project-instructions-release-builder`; manual/queued-send and cross-project acceptance still pending.
 
 **Goal:** let the user attach a short, persistent set of project-specific rules/context to a selected project, so ChatGPT receives it whenever that project is active.
 
@@ -73,6 +77,8 @@ Preferred implementation to investigate:
 - Existing project binding, queue, and permissions behavior remains unchanged.
 
 ## 3. One-click Windows release bundle
+
+**Implementation status:** BAT and release pipeline are in the feature branch; Windows end-to-end acceptance and artifact verification still pending.
 
 **Goal:** a developer can build the complete installable Lumen Link release from one committed source snapshot by running `Build-Release.bat`.
 
