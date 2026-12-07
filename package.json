@@ -19,7 +19,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --import tsx --test tests/*.test.ts && node --test tests/browser-dom.test.mjs tests/delivery-safety.test.mjs tests/browser-speed.test.mjs tests/outbox.test.mjs tests/native-client.test.mjs tests/native-background.test.mjs tests/delivery-receipt.test.mjs tests/operation-store.test.mjs tests/conversation-store.test.mjs tests/chat-e2e.test.mjs tests/native-agent.test.mjs tests/long-work.test.mjs && node tests/browser-extension.test.mjs",
+    "test": "node --import tsx --test tests/*.test.ts && node --test tests/browser-dom.test.mjs tests/delivery-safety.test.mjs tests/browser-speed.test.mjs tests/outbox.test.mjs tests/native-client.test.mjs tests/native-background.test.mjs tests/delivery-receipt.test.mjs tests/operation-store.test.mjs tests/conversation-store.test.mjs tests/project-instructions.test.mjs tests/scroll-follow.test.mjs tests/chat-e2e.test.mjs tests/native-agent.test.mjs tests/long-work.test.mjs && node tests/browser-extension.test.mjs",
     "check": "npm run typecheck && npm run build && npm test",
     "start": "node dist/cli.js",
     "dev": "tsx src/cli.ts",
