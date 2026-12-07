@@ -64,7 +64,8 @@ async function snapshot(conversation,chat=null){const s=await settings();const f
  // Saved results of this chat only (legacy entries without a conversation are matched by their chat URL).
  const pending=(await readOutbox()).filter(e=>e.context?.conversation?e.context.conversation===conversation:chat!=null&&e.context?.chat===chat).length;
  const connected=client.status==='connected';let workspaceRoot=null,tools=0;
- if(connected&&conversation){try{workspaceRoot=(await client.conversation(conversation)).workspaceRoot??null;}catch{/* reported by refresh */}}
+ if(connected&&conversation){try{workspaceRoot=(await client.conversation(conversation)).workspaceRoot??null;}catch{/* cached binding below */}}
+ if(!workspaceRoot&&conversation){try{workspaceRoot=(await getConversation(conversation)).conversation.workspaceRoot??null;}catch{/* no project binding yet */}}
  if(workspaceRoot)tools=client.toolsByRoot.get(workspaceRoot)?.length??0;
  const projectInstructions=workspaceRoot?await getProjectInstructions(workspaceRoot):{text:'',updatedAt:null,hasInstructions:false};
  const running=conversation?busyIn(conversation):0;
@@ -108,9 +109,9 @@ export async function handleMessage(msg,sender={}){
  case 'PROJECT_CONTEXT_BEGIN':{
   if(!conversation)throw Error('Чат не определён.');
   return projectSerial(conversation,async()=>{
-   await ensureNeeded();
    if(await activeProjectLock(conversation))return {ok:false,error:'В этом чате уже готовится отправка сообщения.'};
-   const info=await client.conversation(conversation),workspaceRoot=info.workspaceRoot??null;
+   let workspaceRoot=null;if(client.status==='connected'){try{workspaceRoot=(await client.conversation(conversation)).workspaceRoot??null;}catch{/* use saved binding */}}
+   if(!workspaceRoot)workspaceRoot=(await getConversation(conversation)).conversation.workspaceRoot??null;
    const projectInstructions=workspaceRoot?await getProjectInstructions(workspaceRoot):{text:'',updatedAt:null,hasInstructions:false};
    const leaseId=crypto.randomUUID();
    const all=await projectLocks();all[conversation]={leaseId,expiresAt:Date.now()+90000};
@@ -129,8 +130,9 @@ export async function handleMessage(msg,sender={}){
  case 'PROJECT_INSTRUCTIONS_SET':{
   if(!conversation)throw Error('Чат не определён.');
   return projectSerial(conversation,async()=>{
-   await ensureNeeded();await requireProjectUnlocked(conversation);
-   const info=await client.conversation(conversation),workspaceRoot=info.workspaceRoot??null;
+   await requireProjectUnlocked(conversation);
+   let workspaceRoot=null;if(client.status==='connected'){try{workspaceRoot=(await client.conversation(conversation)).workspaceRoot??null;}catch{/* use saved binding */}}
+   if(!workspaceRoot)workspaceRoot=(await getConversation(conversation)).conversation.workspaceRoot??null;
    if(!workspaceRoot)return {ok:false,error:'Сначала выберите папку проекта для этого чата.'};
    const projectInstructions=await setProjectInstructions(workspaceRoot,msg.text);
    void broadcast({type:'PROJECT_INSTRUCTIONS_CHANGED',workspaceRoot}).catch(()=>{});
