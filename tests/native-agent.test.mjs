@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {spawn} from 'node:child_process';
-import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,readFile,realpath,rm} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -242,7 +242,7 @@ test('concurrent project starts respect the pool limit and a detached job surviv
   await writeFile(advance,'eleven minutes');
   const next=rejected+1;
   const opened=await host.json('c_pool'+next,'workspace_info',{},projects[next]);
-  assert.equal(opened.root,projects[next]);
+  assert.equal(opened.root,await realpath(projects[next]));
   const status=await host.request('agent/status');
   assert.equal(status.executors.length,6);
   assert.ok(status.executors.includes(projects[0]),'The oldest project has a running job and stays alive');
