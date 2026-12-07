@@ -213,7 +213,7 @@
       this.bind(container, message);
       this.available = Boolean(container);
       const atBottom = nearBottom(container);
-      if (this.following === null && container) this.following = this.readSaved(this.key, atBottom);
+      if (this.following === null && (container || this.adapter.messages?.().length)) this.following = this.readSaved(this.key, container ? atBottom : true);
       if (this.following === true && container) this.scrollToBottom();
       else this.emit();
       if (changedConversation && (previousKey === 'new' || previousKey.startsWith('t_'))) {
