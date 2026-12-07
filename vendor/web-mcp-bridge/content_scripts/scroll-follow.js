@@ -217,7 +217,7 @@
       if (this.following && container) this.scrollToBottom();
       else this.emit();
       if (changedConversation && (previousKey === 'new' || previousKey.startsWith('t_'))) {
-        try { sessionStorage.removeItem(PREFIX + 'new'); } catch { /* storage can be disabled */ }
+        try { sessionStorage.removeItem(PREFIX + previousKey); } catch { /* storage can be disabled */ }
       }
     }
 
