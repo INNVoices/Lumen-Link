@@ -605,6 +605,7 @@ test('Current ChatGPT tool-only turns fold native action bars outside the turn w
   const temp=w.document.createElement('div');
   temp.innerHTML=liveTurn(code).replaceAll('a1','a2').replaceAll('u1','u2').replaceAll('t1','t2');
   const replacementTurn=temp.firstElementChild;
+  replacementTurn.querySelector('[data-user-message-bubble] [data-search-result-target]').textContent=result;
   toolOnly.turn.replaceWith(replacementTurn);
   for(const bar of replacementBars)bar.remove();
   const remountedBars=replacementBars.map(bar=>bar.cloneNode(true));
