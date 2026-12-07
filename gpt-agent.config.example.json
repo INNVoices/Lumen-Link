@@ -1,0 +1,22 @@
+{
+  "profile": "chatgpt-business",
+  "workspaceRoot": "D:\\Projects\\YourRepository",
+  "commandAllowlist": {
+    "npm": "npm",
+    "pnpm": "pnpm",
+    "dotnet": "dotnet",
+    "cmake": "cmake",
+    "ninja": "ninja"
+  },
+  "allowGitCommit": false,
+  "commitAuthorName": "INNVoices-GPT",
+  "allowUpstreamWrites": false,
+  "maxCommandMs": 600000,
+  "maxOutputBytes": 262144,
+  "maxConcurrentJobs": 1,
+  "maxQueuedJobs": 8,
+  "readMaxBytes": 524288,
+  "searchMaxFiles": 1500,
+  "maxSearchBytes": 67108864,
+  "upstreams": []
+}

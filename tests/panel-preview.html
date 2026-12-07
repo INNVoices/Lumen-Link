@@ -1,0 +1,117 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lumen Link · стенд</title><script type="importmap">{"imports":{"../scripts/shared/i18n.js":"../vendor/web-mcp-bridge/shared/i18n.js","../scripts/shared/constants.js":"../vendor/web-mcp-bridge/shared/constants.js","../scripts/native/native-client.js":"./acceptance/mock-native-client.js","../scripts/native/job-wait.js":"../vendor/web-mcp-bridge/background/job-wait.js","../scripts/native/lease-watch.js":"../vendor/web-mcp-bridge/background/lease-watch.js","../scripts/native/delivery-outbox.js":"../vendor/web-mcp-bridge/background/delivery-outbox.js","../scripts/native/operation-store.js":"../vendor/web-mcp-bridge/background/operation-store.js","../scripts/native/conversation-store.js":"../vendor/web-mcp-bridge/background/conversation-store.js"}}</script><style>
+/* ChatGPT Web geometry measured on chatgpt.com (light): page #fcfcfc, text #0d0d0d, composer #fff, border rgba(0,0,0,.1), radius 28. */
+*{box-sizing:border-box}html{color-scheme:light}html.dark{color-scheme:dark}
+body{margin:0;background:#fcfcfc;color:#0d0d0d;font:16px/24px ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif;height:100dvh;display:flex}
+html.dark body{background:#212121;color:#ececec}
+nav#sidebar{width:260px;flex:none;background:#f9f9f9;border-right:1px solid #0000000d;padding:8px;font-size:14px;line-height:20px}html.dark nav#sidebar{background:#181818;border-color:#ffffff12}
+nav#sidebar a{display:block;padding:8px 10px;border-radius:10px;color:inherit;text-decoration:none}nav#sidebar a:hover{background:#0000000d}
+body.no-sidebar nav#sidebar{display:none}@media(max-width:767px){nav#sidebar{display:none}}
+.shell{flex:1;min-width:0;display:flex;flex-direction:column}
+aside#controls{display:flex;gap:6px;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid #0000001a;font:12px/16px system-ui;background:inherit}
+aside#controls button{font:inherit;color:inherit;background:transparent;border:1px solid #0000002a;border-radius:8px;padding:4px 8px;cursor:pointer}
+body.clean aside#controls{display:none}
+main{flex:1;min-height:0;display:flex;flex-direction:column}
+#transcript{flex:1;min-height:0;overflow:auto;width:100%}
+#transcript>.thread{width:min(768px,calc(100% - 32px));margin:0 auto;padding:24px 0}
+#hero{flex:1;display:flex;align-items:flex-end;justify-content:center;font-size:28px;line-height:34px;padding-bottom:28px}
+body.chat #hero{display:none}body:not(.chat) #transcript{display:none}
+article{margin:0 0 20px}article[data-turn=user]>div{margin-left:auto;max-width:70%;width:fit-content;background:#e9e9e980;border-radius:18px;padding:10px 16px}
+html.dark article[data-turn=user]>div{background:#303030}
+.markdown p{margin:0 0 12px}.markdown pre{background:#f9f9f9;border:1px solid #0000000d;border-radius:16px;padding:12px 16px;font:14px/20px ui-monospace,monospace;white-space:pre-wrap;overflow:auto}html.dark .markdown pre{background:#171717;border-color:#ffffff12}
+#dock{width:min(768px,calc(100% - 32px));margin:0 auto 18px;position:relative}
+body:not(.chat) #dock{margin-bottom:30dvh}
+form{display:grid;grid-template-columns:auto 1fr auto auto;align-items:end;gap:4px;background:#fff;border:1px solid rgba(0,0,0,.1);border-radius:28px;padding:7px 10px;box-shadow:0 0 0 1px rgba(0,0,0,.04),0 2px 8px rgba(0,0,0,.04),0 4px 80px 8px rgba(0,0,0,.024);position:relative;overflow:clip}
+html.dark form{background:#303030;border-color:rgba(255,255,255,.1);box-shadow:none}
+textarea{background:transparent;color:inherit;border:0;resize:none;font-size:17px;line-height:24px;font-family:inherit;width:100%;min-height:36px;max-height:220px;padding:6px 4px;outline:0;field-sizing:content}
+textarea::placeholder{color:#8f8f8f}
+form button{border:0;border-radius:999px;width:36px;height:36px;padding:0;background:transparent;color:inherit;cursor:pointer;font-size:20px;line-height:36px}
+form button.send{background:#0d0d0d;color:#fff}html.dark form button.send{background:#fff;color:#0d0d0d}
+.native-menu{position:absolute;bottom:calc(100% + 8px);left:0;width:240px;padding:6px 0;background:#fff;border-radius:16px;box-shadow:0 8px 12px rgba(0,0,0,.08),0 0 1px rgba(0,0,0,.62);z-index:20;font-size:16px}
+.native-menu div{padding:10px 16px}html.dark .native-menu{background:#353535}
+#note{font:12px/16px system-ui;color:#8f8f8f;text-align:center;padding:0 0 8px}
+</style>
+<body class="chat"><nav id="sidebar"><a href="#">Новый чат</a><a href="#">Поиск в чатах</a><a href="#">Проекты</a></nav>
+<div class="shell">
+<aside id="controls" role="toolbar"><span style="opacity:.6">Стенд Lumen Link (не ChatGPT):</span><button id="theme">Тема</button><button id="start">Стартовая</button><button id="play">Работа агента</button><button id="fail">Ошибка сборки</button><button id="approval">Подтверждение</button><button id="example">Обычный JSON</button><button id="long">Длинный диалог</button><button id="terminal">Терминал</button><button id="ssh">SSH</button><button id="menu">Меню ChatGPT</button><button id="remount">Пересоздать composer</button><button id="multiline">Многострочно</button><button id="sidebar-toggle">Сайдбар</button></aside>
+<main><div id="hero">С чего начнем?</div><div id="transcript"><div class="thread" id="thread"></div></div>
+<div id="dock"><form id="composer" data-type="unified-composer"><button type="button" aria-label="Добавить файлы и другое" id="plus" aria-expanded="false">+</button><textarea id="prompt-textarea" name="prompt-textarea" rows="1" placeholder="Спросите ChatGPT" aria-label="Чат с ChatGPT"></textarea><button type="button" aria-label="Голосовой ввод">◦</button><button type="button" class="send" data-testid="send-button" aria-label="Отправить запрос">↑</button></form></div>
+<div id="note">Стенд воспроизводит геометрию ChatGPT Web; это не ChatGPT.</div></main></div>
+<script>
+// ───────────── ChatGPT-like DOM fixture (page world). With ?extension=1 the installed extension drives it;
+// without it the page loads the UI modules itself for a quick visual check. ─────────────
+const params=new URLSearchParams(location.search),extensionMode=params.has('extension');
+if(params.has('clean'))document.body.classList.add('clean');
+if(params.has('start')){document.body.classList.remove('chat');const clean=new URLSearchParams(location.search);clean.delete('start');history.replaceState(null,'',location.pathname+'?'+clean.toString());}
+const thread=document.querySelector('#thread'),transcript=document.querySelector('#transcript');
+let seq=0;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const $=id=>document.getElementById(id);
+function turn(role,build,id='m'+(++seq)+'-'+Math.random().toString(36).slice(2,6)){document.body.classList.add('chat');const a=document.createElement('article');a.dataset.turn=role;a.dataset.testid='conversation-turn-'+seq;const m=document.createElement('div');m.dataset.messageAuthorRole=role;m.dataset.messageId=id;const c=document.createElement('div');c.className=role==='user'?'whitespace-pre-wrap':'markdown';build(c);m.append(c);a.append(m);thread.append(a);transcript.scrollTop=1e9;return {article:a,message:m,content:c};}
+const user=text=>turn('user',c=>c.textContent=text);
+const answer=text=>turn('assistant',c=>{for(const line of text.split('\n\n')){const p=document.createElement('p');p.textContent=line;c.append(p);}});
+function setStreaming(on){const send=document.querySelector('#composer .send');if(on){send.dataset.testid='stop-button';send.setAttribute('aria-label','Остановить потоковую передачу');send.textContent='■';}else{send.dataset.testid='send-button';send.setAttribute('aria-label','Отправить запрос');send.textContent='↑';}}
+// Synthetic highlighted block: the language and the copy control are siblings of the payload.
+function appendCodeBlock(content, language) {
+ const wrapper=document.createElement('div'), header=document.createElement('div');
+ const label=document.createElement('span'), copy=document.createElement('button');
+ label.textContent=language;copy.type='button';copy.textContent='Копировать';header.append(label,copy);
+ const pre=document.createElement('pre'), code=document.createElement('code');
+ pre.append(code);wrapper.append(header,pre);content.append(wrapper);
+ return code;
+}
+/** Streams an assistant reply: text, then optionally a ```lumen request, chunk by chunk like ChatGPT. */
+async function stream({text='',call=null}){
+ setStreaming(true);const t=turn('assistant',()=>{});
+ if(text){const p=document.createElement('p');t.content.append(p);for(const part of text.match(/.{1,6}/gs)){p.textContent+=part;await sleep(12);}}
+ if(call){const code=appendCodeBlock(t.content,'lumen');const json=JSON.stringify({mcp_call:{server:'gpt_agent',name:call.name,arguments:call.args??{}}});for(const part of json.match(/.{1,8}/g)){code.textContent+=part;await sleep(10);}}
+ await sleep(60);setStreaming(false);return t;
+}
+// Scripted model: a user message starts a script, each delivered result advances it.
+const scripts={
+ work:[{text:'Начну с изучения исходников и проверки состояния проекта.',call:{name:'project_snapshot',args:{path:'.'}}},{call:{name:'workspace_read_file',args:{path:'src/parser.ts'}}},{call:{name:'workspace_read_file',args:{path:'src/lexer.ts'}}},{call:{name:'workspace_search',args:{query:'emptyLine'}}},{call:{name:'git_status',args:{}}},{call:{name:'run_job',args:{program:'npm',args:['test']}}},{text:'Тесты проходят: 42 из 42. Ошибок в парсере не найдено, изменения не нужны.'}],
+ fail:[{text:'Запущу сборку.',call:{name:'run_job',args:{program:'npm',args:['run','build']}}},{text:'Сборка завершилась с ошибкой: в src/parser.ts, строка 48, не учитывается пустая строка. Готов исправить.'}],
+ approval:[{text:'Подготовлю правку и попрошу подтверждение на запись.',call:{name:'prepare_changes',args:{changes:[{path:'src/parser.ts',content:'…'}]}}},{call:{name:'apply_changes',args:{changeSetId:'5d1c0b8e-0000-4000-8000-000000000000'}}},{text:'Исправил разбор пустых строк в src/parser.ts.'}],
+ terminal:[{text:'Открою терминал проекта.',call:{name:'terminal_open',args:{}}},{call:{name:'terminal_run',args:{sessionId:'$session',command:'npm run watch',waitMs:500}}},{text:'Терминал открыт, сборка в режиме наблюдения запущена.'}],
+ ssh:[{text:'Подключусь к тестовому серверу.',call:{name:'ssh_connect',args:{profile:'lab'}}},{call:{name:'ssh_run',args:{sessionId:'$session',command:'uptime'}}},{text:'Сервер lab работает 12 дней.'}],
+ sleep:[{text:'Запущу долгое ожидание в терминале.',call:{name:'terminal_run',args:{sessionId:'$session',command:'Start-Sleep -Seconds 600',waitMs:300}}},{text:'Ожидание запущено.'}],
+ plain:[{text:'Готово. Это обычный ответ без инструментов.'}],
+};
+let script=null,step=0,lastSession=sessionStorage.getItem('stand-session');
+async function next(){const s=script?.[step++];if(!s){script=null;return;}const call=s.call&&s.call.args.sessionId==='$session'?{...s.call,args:{...s.call.args,sessionId:lastSession}}:s.call;await sleep(250);await stream({...s,call});if(!call)script=null;}
+function handleSend(){
+ const input=$('prompt-textarea');const text=input.value;if(!text.trim()||$('composer').querySelector('.send').dataset.testid==='stop-button')return;
+ user(text);input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));
+ const sid=text.match(/"sessionId":"(ses_[0-9a-f]+)"/);if(sid){lastSession=sid[1];sessionStorage.setItem('stand-session',lastSession);}
+ if(/\[MCP_RESULT/.test(text)){void next();return;}
+ const kind=text.match(/^#(\w+)/)?.[1];script=scripts[kind]??scripts.plain;step=0;void next();
+}
+document.addEventListener('click',e=>{if(e.target.closest?.('#composer .send'))handleSend();});
+document.addEventListener('submit',e=>e.preventDefault());
+// Like ChatGPT: Enter sends, Shift+Enter is a new line (the extension's capture listener runs first).
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.target?.id==='prompt-textarea'&&!e.defaultPrevented){e.preventDefault();handleSend();}});
+// Toolbar clicks are synthetic, so the extension does not intercept them; the stand appends the same context block
+// the extension appends to a typed request. Playwright types for real and exercises the actual injection.
+const CONTEXT='\n\n[GPT_AGENT_CONTEXT v=4 tools=stand]\nЛокальные инструменты (контекст стенда).\n[/GPT_AGENT_CONTEXT]';
+const ask=(text,{raw=false}={})=>{const input=$('prompt-textarea');input.value=raw?text:text+CONTEXT;input.dispatchEvent(new Event('input',{bubbles:true}));handleSend();};
+$('theme').onclick=()=>document.documentElement.classList.toggle('dark');
+$('start').onclick=()=>{thread.replaceChildren();document.body.classList.remove('chat');};
+$('play').onclick=()=>ask('#work Проверь проект, найди причину ошибки и исправь её.');
+$('fail').onclick=()=>ask('#fail Собери проект.');
+$('approval').onclick=()=>ask('#approval Исправь найденную ошибку.');
+$('terminal').onclick=()=>ask('#terminal Запусти сборку в режиме наблюдения.');
+$('ssh').onclick=()=>ask('#ssh Проверь, как работает сервер lab.');
+$('example').onclick=()=>{user('Как выглядит вызов инструмента?');turn('assistant',c=>{const p=document.createElement('p');p.textContent='Вызов инструмента выглядит так:';c.append(p);appendCodeBlock(c,'json').textContent=JSON.stringify({mcp_call:{server:'gpt_agent',name:'git_status',arguments:{}}},null,2);const tail=document.createElement('p');tail.textContent='Это пример: обычный JSON остаётся видимым и не выполняется.';c.append(tail);});};
+$('long').onclick=()=>{for(let i=0;i<120;i++){user('Вопрос '+i+': '+'как устроен модуль '.repeat(3));answer('Ответ '+i+'. '+'Модуль читает конфигурацию, проверяет её и передаёт дальше. '.repeat(4));}};
+$('menu').onclick=()=>{const old=document.querySelector('.native-menu');const plus=$('plus');if(old){old.remove();plus.setAttribute('aria-expanded','false');return;}const menu=document.createElement('div');menu.className='native-menu';menu.setAttribute('role','menu');menu.innerHTML='<div role="menuitem">Добавить фото и файлы</div><div role="menuitem">Создать изображение</div><div role="menuitem">Глубокое исследование</div>';$('dock').append(menu);plus.setAttribute('aria-expanded','true');};
+// React-like remount: a fresh composer element replaces the old one (extension nodes are not copied).
+const composerMarkup=$('composer').outerHTML;
+$('remount').onclick=()=>{const t=document.createElement('template');t.innerHTML=composerMarkup;$('composer').replaceWith(t.content.firstElementChild);};
+$('multiline').onclick=()=>{const input=$('prompt-textarea');input.value='Первая строка\nВторая строка\nТретья строка\nЧетвёртая строка';input.dispatchEvent(new Event('input',{bubbles:true}));};
+$('sidebar-toggle').onclick=()=>document.body.classList.toggle('no-sidebar');
+// Like ChatGPT's server history: the transcript of this URL survives a reload (extension nodes and marks are not kept).
+const historyKey='stand-thread:'+location.pathname;
+try{const saved=sessionStorage.getItem(historyKey);if(saved&&!params.has('start')){thread.innerHTML=saved;seq=thread.children.length+1;document.body.classList.add('chat');}}catch{}
+let saveTimer=0;new MutationObserver(()=>{clearTimeout(saveTimer);saveTimer=setTimeout(()=>{const copy=thread.cloneNode(true);copy.querySelectorAll('[data-lumen-owned]').forEach(n=>n.remove());copy.querySelectorAll('[data-lumen-hidden]').forEach(n=>n.removeAttribute('data-lumen-hidden'));try{sessionStorage.setItem(historyKey,copy.innerHTML);}catch{}},200);}).observe(thread,{childList:true,subtree:true,characterData:true});
+window.fixture={user,answer,stream,ask,setStreaming,scripts,thread};
+if(!extensionMode){const s=document.createElement('script');s.type='module';s.src='panel-preview-standalone.js';document.head.append(s);}
+</script></body></html>

@@ -1,0 +1,44 @@
+{
+  "name": "@innvoices/lumen-link",
+  "version": "0.1.0",
+  "description": "Local project tools for ChatGPT Web: a browser extension and a Windows native host that run file, Git, command and MCP calls for the selected project.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/INNVoices/Lumen-Link.git"
+  },
+  "homepage": "https://github.com/INNVoices/Lumen-Link#readme",
+  "bugs": {
+    "url": "https://github.com/INNVoices/Lumen-Link/issues"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "tsx --test tests/*.test.ts && node --test tests/browser-dom.test.mjs tests/delivery-safety.test.mjs tests/browser-speed.test.mjs tests/outbox.test.mjs tests/native-client.test.mjs tests/native-background.test.mjs tests/delivery-receipt.test.mjs tests/operation-store.test.mjs tests/conversation-store.test.mjs tests/chat-e2e.test.mjs tests/native-agent.test.mjs tests/long-work.test.mjs && node tests/browser-extension.test.mjs",
+    "check": "npm run typecheck && npm run build && npm test",
+    "start": "node dist/cli.js",
+    "dev": "tsx src/cli.ts",
+    "acceptance": "node tests/acceptance/run.mjs",
+    "package:windows": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/native/build-installer.ps1"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/server": "2.4.0",
+    "@napi-rs/keyring": "2.1.2",
+    "cross-spawn": "7.0.6",
+    "diff": "9.0.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/cross-spawn": "6.0.6",
+    "@types/node": "24.10.1",
+    "jsdom": "29.1.1",
+    "tsx": "4.22.4",
+    "typescript": "6.0.3"
+  }
+}

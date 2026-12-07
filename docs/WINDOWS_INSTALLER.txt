@@ -1,0 +1,58 @@
+GPT-Agent 1.11 — Windows installer
+
+User flow
+1. Run GPT-Agent-Setup.exe and click «Установить».
+2. Click «Подключить»: Chrome extensions opens, extension folder path is copied.
+3. Enable developer mode, click «Загрузить распакованное», paste the copied folder path.
+   If the old GPT-Agent card is installed from another directory, remove that card first.
+4. Open ChatGPT, select a project using «Выбрать проект…».
+5. Choose automatic execution or confirmations in the extension panel.
+
+Chrome does not allow this installer to silently install an unpacked extension.
+No browser policies, profile modifications or disabled Chrome protections are used.
+
+Included
+— Node.js 24.22.3 LTS, MinGit 2.56.1, production MCP dependencies.
+— Native messaging host with Windows kill-on-close Job Object.
+— Existing browser adapter, tools, delivery queue and native extension transport.
+— Per-user installer, update and uninstaller; no administrator rights required.
+
+Lifecycle
+— No Windows service, scheduled task, Startup shortcut or listening TCP port is created.
+— Host starts on use from the extension. Stop, disabling the extension or closing
+  the final ChatGPT tab disconnects the native host.
+— Disconnect/host crash closes the Windows job and terminates its children.
+— Installation migrates the known legacy launcher by authenticated shutdown,
+  waits for it to exit and removes its own old Startup shortcut when recognized.
+— Update/uninstall stops native hosts belonging to this exact installation.
+— Uninstall removes app and extension files but preserves projects and settings/history.
+  The Chrome extension card itself must be removed in Chrome.
+
+Paths
+App: %LOCALAPPDATA%\Programs\GPT-Agent
+Settings: %LOCALAPPDATA%\INNVoices\GPT-Agent\native
+
+Verification
+— npm run check: 28 TypeScript tests + 25 JavaScript fixtures passed; typecheck/build passed.
+— Real isolated installer/native-host smoke: install; MCP discovery; preview/apply;
+  bundled Node command; bundled Git commit/push/fetch to a local bare remote with exact SHA;
+  abrupt host termination with running child and grandchild; EOF; saved-project reconnect;
+  update while host active; uninstall preserving user data. All passed.
+— Smoke test PATH excluded machine-installed Node and Git.
+— Native worker fixtures verify no startup connection, Stop, final-tab disconnect,
+  sender checks and no automatic replay after disconnect.
+— WPF installer preview rendered and visually inspected.
+
+Limits
+— Actual Chrome connectNative handshake and live ChatGPT DOM operation of this new
+  package were not tested in the user's browser. Previous browser-adapter fixtures pass.
+— Migration of the real legacy installation was not run; the working installation
+  was left unchanged while producing this distributable.
+— The EXE is unsigned; code-signing requires a publisher certificate.
+— Compilers/SDKs for individual projects are detected on the PC, not bundled.
+— Chat continuation/checkpoint feature discussed earlier is not implemented here.
+
+Build source
+scripts/native/build-installer.ps1; npm run package:windows.
+Public extension identity is preserved. No API keys, pairing tokens, user project paths
+or private configuration are included in the distributable.

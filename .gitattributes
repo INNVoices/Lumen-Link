@@ -1,0 +1,7 @@
+* text=auto eol=lf
+# Windows batch files need CRLF for cmd.exe labels/goto
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.exe binary
+*.png binary
+*.ico binary

@@ -1,0 +1,19 @@
+{
+  "upstreams": [
+    {
+      "name": "ida_bridge_v2",
+      "transport": "streamable-http",
+      "url": "http://127.0.0.1:28755/mcp",
+      "tokenKey": "l2ue5-ida-token",
+      "readOnlyTools": [],
+      "writeTools": []
+    }
+  ],
+  "allowUpstreamWrites": false,
+  "maxOutputBytes": 262144,
+  "maxConcurrentJobs": 1,
+  "maxQueuedJobs": 8,
+  "readMaxBytes": 524288,
+  "searchMaxFiles": 1500,
+  "maxSearchBytes": 67108864
+}

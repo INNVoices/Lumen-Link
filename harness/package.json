@@ -1,0 +1,17 @@
+{
+  "name": "lumen-link-harness",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end harness: real Chromium, the unpacked Lumen Link extension, its native host and a mock ChatGPT page.",
+  "scripts": {
+    "stage": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File build-unpacked.ps1 -Repo .. -Out ../.harness/stage -Cache ../.harness/cache",
+    "browsers": "playwright install chromium",
+    "dom": "node dom-matrix.mjs && node dom-smoke.mjs",
+    "workflow": "node workflow-smoke.mjs",
+    "e2e": "node run.mjs"
+  },
+  "dependencies": {
+    "playwright": "^1.55.0",
+    "ws": "^8.18.0"
+  }
+}

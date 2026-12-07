@@ -1,0 +1,22 @@
+node_modules/
+dist/
+coverage/
+*.log
+.env
+.env.*
+!.env.example
+gpt-agent.config.json
+gpt-agent.ida.config.json
+sessions/
+tools/tunnel-client.exe
+tools/tunnel-client.exe.sha256
+.DS_Store
+Thumbs.db
+
+__pycache__/
+*.pyc
+
+.packaging/
+
+# End-to-end harness output (stage, runtime caches, run data)
+.harness/
