@@ -311,7 +311,8 @@ The owner's 14-card observation should become a baseline dataset only after the 
 
 - [MCP tools specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2026-07-28/server/tools.mdx): tools are model-controlled capabilities; the spec recommends clear tool visibility and human ability to deny actions. It does not prescribe a long-running agent loop.
 - [MCP client best practices](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/docs/2026-07-28/develop/clients/client-best-practices.mdx): recommends progressive tool discovery, host-side caching of tool definitions and refreshing on `list_changed`.
-- [SEP-2549: TTL for list results](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/seps/2549-TTL-for-list-results.md): finalized proposal for cache hints on list/read results.
+- [SEP-2549: TTL for list results](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/seps/2549-TTL-for-list-results.mdx): finalized proposal for cache hints on list/read results.
+- [TypeScript MCP client 2.4.0 changelog](https://github.com/modelcontextprotocol/typescript-sdk/blob/main/packages/client/CHANGELOG.md): the SDK supports response caching when positive `ttlMs` hints are available; absent hints default to zero. Lumen Link pins 2.4.0, so repeated `listTools()` calls need to be evaluated against the actual upstream protocol/cache hints rather than assumed to always hit the wire.
 - [TypeScript SDK issue #2612](https://github.com/modelcontextprotocol/typescript-sdk/issues/2612): illustrates that tool metadata refresh can interact with in-flight call validation. Cache invalidation should be deliberate, not simply “cache forever.”
 
 ### Repository and PR review
