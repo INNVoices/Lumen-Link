@@ -36,6 +36,7 @@
   let queue = Promise.resolve();
   let lastRefreshError = '';
   let scrollFollow = null;
+  let scrollFollowStateKey = null;
 
   // Best-effort: un Web Lock abierto reduce que el navegador «congele» la pestaña en segundo plano.
   try { navigator.locks?.request('wmb-alive', () => new Promise(() => {})).catch(() => {}); } catch { /* noop */ }
@@ -141,7 +142,12 @@
   });
 
   if (WMB.ScrollFollow) {
-    scrollFollow = new WMB.ScrollFollow(adapter, { onChange: scrollState => widget.update({ scrollFollow: scrollState }) });
+    scrollFollow = new WMB.ScrollFollow(adapter, { onChange: scrollState => {
+      const key = [Boolean(scrollState.available), Boolean(scrollState.following), Boolean(scrollState.atBottom)].join(':');
+      if (key === scrollFollowStateKey) return;
+      scrollFollowStateKey = key;
+      widget.update({ scrollFollow: scrollState });
+    } });
   }
 
   /** Queue and task state of this chat, from the worker's Conversation Context. */
