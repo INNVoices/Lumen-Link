@@ -17,6 +17,7 @@
 
 - **USER_APPROVED_BACKLOG** — пользователь прямо попросил сохранить требование как будущую функцию. Это утверждённое требование к продукту, но не разрешение немедленно менять runtime-код.
 - **USER_APPROVED_DIRECTION** — пользователь утвердил цель/направление, конкретная реализация ещё не выбрана.
+- **IMPLEMENTATION_IN_PROGRESS** — изменения находятся в рабочей ветке; acceptance ещё не завершена, поэтому функция не считается готовой.
 - **VERIFIED_EXISTING** — подтверждено исходниками, тестами или проектной документацией.
 - **USER_PROVIDED_EVIDENCE** — результат/скриншот, предоставленный владельцем; не следует выдавать его за собственный прогон аудита.
 - **RECOMMENDED_NOT_APPROVED** — техническая рекомендация аудита, пока не утверждённая владельцем как ТЗ.
@@ -176,6 +177,23 @@ Lumen создаёт собственный work-log host с маркером **
 - Сохранять надёжность доставки, защиту от повторного исполнения, изоляцию проектов и ограничения тяжёлых операций.
 
 Подробный аудит: [BATCHING-PERFORMANCE-AUDIT.md](BATCHING-PERFORMANCE-AUDIT.md).
+
+
+### 1.4 Одна кнопка для полной Windows-сборки
+
+**Статус: USER_APPROVED_BACKLOG + IMPLEMENTATION_IN_PROGRESS.** Реализация находится в feature branch; зелёная Windows acceptance ещё обязательна.
+
+Пользователь запросил один BAT в корне репозитория, который из чистого checkout собирает законченный релизный комплект из одного исходного снимка:
+
+- Windows installer EXE с Native Host, локальным runtime, закреплёнными Node.js/MinGit и регистрацией Native Messaging;
+- отдельную свежую распакованную папку Chrome Extension, которую можно сразу загрузить через `chrome://extensions`;
+- source commit и extension revision в build metadata;
+- проверку обязательных файлов и SHA-256 артефактов;
+- понятный итоговый путь и инструкцию по установке.
+
+BAT должен запускать полную цепочку зависимостей, тестов, source/packaged acceptance, harness E2E и сборки. Любая ошибка останавливает релиз с ненулевым кодом. Существующие release-папки не перезаписываются, пользовательские config/keys/tokens не включаются.
+
+Документ: [BUILD-RELEASE.md](BUILD-RELEASE.md). До успешного Windows workflow нельзя объявлять сборку полностью принятой.
 
 ## 2. Подтверждённое устройство Lumen Link
 
@@ -582,6 +600,7 @@ Tools/Perf/README.md описывает:
 | Автопрокрутка ChatGPT, включая background tabs, без фокуса | USER_APPROVED_BACKLOG | Спроектировать и реализовать с критериями §1.1 |
 | Поломка DOM/UI: исчезающие тела сообщений, прекращение отображения новых сообщений и orphan action toolbars | USER_PROVIDED_EVIDENCE + NEEDS_RUNTIME_VERIFICATION | Воспроизвести в harness с baseline A/B и DOM churn/remount; при следующем проявлении снять безопасный DOM snapshot; провести регрессионные тесты и только затем согласовать минимальный runtime fix |
 | Project Instructions per project, реально model-visible | USER_APPROVED_BACKLOG | Спроектировать injection/storage/isolation; затем E2E |
+| Build-Release.bat: installer EXE + unpacked extension из одного commit | USER_APPROVED_BACKLOG + IMPLEMENTATION_IN_PROGRESS | Прогнать Windows BAT end-to-end, проверить SHA/source commit и опубликовать artifact |
 | Ускорение всего обменного контура | USER_APPROVED_DIRECTION | Измерить текущие узкие места, затем адресные изменения |
 | Upstream tool metadata cache | RECOMMENDED_NOT_APPROVED | Проверить SDK TTL/cache на Agent Bridge |
 | Git diff batching | RECOMMENDED_NOT_APPROVED | Бенчмарк 1/10/50 файлов |
@@ -605,6 +624,7 @@ Tools/Perf/README.md описывает:
 
 ### В Lumen Link
 
+- [BUILD-RELEASE.md](BUILD-RELEASE.md) — one-click Windows release pipeline, installer and unpacked Chrome extension.
 - [FUTURE-IMPROVEMENTS.md](FUTURE-IMPROVEMENTS.md) — первоначальные пользовательские требования по autoscroll и project instructions.
 - [BATCHING-PERFORMANCE-AUDIT.md](BATCHING-PERFORMANCE-AUDIT.md) — подробный batching audit и measurement plan.
 - [CHAT-AGENT-MODEL-AUDIT.md](CHAT-AGENT-MODEL-AUDIT.md) — независимый разбор chat vs agent и task-harness proposal.
