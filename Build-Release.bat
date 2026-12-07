@@ -47,7 +47,7 @@ echo ================================================
 echo.
 echo Source: "%ROOT%"
 echo.
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%ROOT%scripts\native\build-release.ps1" -RepoRoot "%ROOT%"
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%ROOT%\scripts\native\build-release.ps1" -RepoRoot "%ROOT%"
 set "RESULT=%ERRORLEVEL%"
 popd
 
