@@ -249,7 +249,32 @@ pre{margin:4px 0;padding:8px 10px;max-height:260px;overflow:auto;white-space:pre
       if (this.destroyed) return;
       clearTimeout(this.timer); this.timer = 0; this.lastRender = Date.now();
       const streaming = this.adapter.isStreaming();
-      const messages = this.adapter.messages();
+      const rawMessages = this.adapter.messages();
+      // React can briefly leave the old and replacement copy of one message mounted together.
+      // Keep one logical message (prefer the later non-empty body) and fold the stale copy and its actions.
+      const messages = [], identities = new Map(), duplicates = [];
+      for (const message of rawMessages) {
+        if (!message.messageId) { messages.push(message); continue; }
+        const key = `${message.role}:${message.messageId}`;
+        const index = identities.get(key);
+        if (index === undefined) {
+          identities.set(key, messages.length);
+          messages.push(message);
+          continue;
+        }
+        const previous = messages[index];
+        const previousText = this.adapter.extractText(previous.el).trim();
+        const currentText = this.adapter.extractText(message.el).trim();
+        if (currentText || !previousText) {
+          duplicates.push({ message: previous, canonical: message });
+          messages[index] = message;
+        } else duplicates.push({ message, canonical: previous });
+      }
+      const hide = new Set();
+      for (const { message, canonical } of duplicates) {
+        if (message.turn && message.turn === canonical.turn) hide.add(message.el);
+        else this.hideTurn(message, hide);
+      }
       const lastAssistant = messages.findLast?.((m) => m.role === 'assistant') ?? [...messages].reverse().find((m) => m.role === 'assistant');
       this.lastAssistant = lastAssistant;
       let ordinal = -1;
@@ -260,7 +285,7 @@ pre{margin:4px 0;padding:8px 10px;max-height:260px;overflow:auto;white-space:pre
         info.last = message === lastAssistant;
         timeline.push({ message, info });
       }
-      const hide = new Set(), segments = [], missing = [];
+      const segments = [], missing = [];
       const live = streaming || Date.now() - (this.adapter.lastActivity || 0) < 15_000;
       const contexts = [];
       let segment = null, pending = null;
