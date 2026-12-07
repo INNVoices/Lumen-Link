@@ -800,7 +800,7 @@
   let queueing = false;
   function queueDraft(event) {
     const task = widget.model.task;
-    if (!state.settings.bridgeEnabled || (!state.tools.length && !state.projectRoot) || task?.state !== 'running') return false;
+    if ((!state.settings.bridgeEnabled && !state.projectRoot) || (!state.tools.length && !state.projectRoot) || task?.state !== 'running') return false;
     const composer = adapter.getComposer();
     const text = composer ? WMB.dom.getText(composer).trim() : '';
     if (!text) return false;
