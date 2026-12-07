@@ -8,7 +8,7 @@
 
 | Репозиторий | Проверенная ветка/снимок | Область |
 |---|---|---|
-| INNVoices/Lumen-Link | main — b6bd81ce1fe37ad61cc7fb202f6563037d739064 (код и тесты до этой документационной записи) | Расширение, Native Host, MCP server, process/job manager, operation store, outbox, ChatGPT adapter, tests и документы |
+| INNVoices/Lumen-Link | main — runtime-файлы UI-аудита восстановлены byte-for-byte к снимку 242768932d6b76461055639d96c31ca350e73fe7 | Расширение, Native Host, MCP server, process/job manager, operation store, outbox, ChatGPT adapter, tests и документы |
 | 4ipolino23/L2UE5.8 | main — 4fa57a09e7fa645f1142b731c011115a17fc008f | AGENTS/CLAUDE, Build-Team/L2Build MCP, UBT/Build scripts, cook/stage, TestQueue, Replay и Perf tools |
 
 Это GitHub-снимки, а не чтение локального Windows-профиля пользователя. Не проверены локальные upstreams.json, limits.json, policy.json, .local/agent-policy.json, реальные пути к UE/client и фактический список MCP-инструментов в работающей установке Lumen. Поэтому наличие кода/интерфейса в репозитории не приравнивается к доказанному подключению и разрешению в конкретной установке.
@@ -21,8 +21,8 @@
 - **USER_PROVIDED_EVIDENCE** — результат/скриншот, предоставленный владельцем; не следует выдавать его за собственный прогон аудита.
 - **RECOMMENDED_NOT_APPROVED** — техническая рекомендация аудита, пока не утверждённая владельцем как ТЗ.
 - **NEEDS_RUNTIME_VERIFICATION** — зависит от локальной конфигурации/подключения, которую GitHub не показывает.
-- **SYNTHETIC_REPRODUCED** — сценарий воспроизведён в изолированном DOM/browser harness; это не подтверждение на настоящем chatgpt.com.
-- **FIXED_PENDING_REAL_SITE_VERIFICATION** — адресный кодовый фикс и synthetic regression test опубликованы, но требуется проверка на реальной странице пользователя.
+- **SOURCE_LEVEL_FINDING** — механизм/ограничение подтверждено чтением исходников, но связь с наблюдаемым production-симптомом ещё требует проверки.
+- **SYNTHETIC_TESTED** — искусственный DOM-сценарий проверен в harness; это не доказывает, что production-страница имела такую же разметку.
 - **OUT_OF_SCOPE_FOR_NOW** — осознанно не реализовывать в текущем объёме.
 
 ## 1. Утверждённые требования владельца
@@ -55,102 +55,76 @@
 
 Подробная исходная запись: [FUTURE-IMPROVEMENTS.md](FUTURE-IMPROVEMENTS.md).
 
-### 1.1a Поломка DOM/UI ChatGPT: скрытое тело сообщения и оставшиеся action toolbars
+### 1.1a Поломка DOM/UI ChatGPT: исчезающие тела сообщений и оставшиеся action toolbars
 
-**Статус: USER_PROVIDED_EVIDENCE + VERIFIED_EXISTING + SYNTHETIC_REPRODUCED + FIXED_PENDING_REAL_SITE_VERIFICATION.**
+**Статус: USER_PROVIDED_EVIDENCE + VERIFIED_EXISTING + SOURCE_LEVEL_FINDING + NEEDS_RUNTIME_VERIFICATION. Runtime fix не реализован и в текущем main отсутствует.**
 
 #### Наблюдение по скриншотам владельца
 
 Владелец приложил три изображения:
 - Первые два — одна беседа с интервалом примерно в одну секунду. Текст/тело нескольких сообщений исчезает, а штатные панели ChatGPT (copy, like/dislike, audio, share, menu) остаются вертикальным рядом. Перед этим сообщения визуально перемещаются/перестраиваются.
 - Третье — другая беседа: текст в основном отображается, но видны дублирующиеся панели действий.
-- В это время Lumen продолжает исполнять MCP-операции; проблема наблюдается в отображении/структуре беседы, а не в том, что локальный исполнитель перестал работать.
+- В это время Lumen продолжает исполнять MCP-операции; проблема наблюдается в отображении/структуре беседы, а не в остановке локального исполнителя.
 
-Скриншоты подтверждают симптом, но не содержат DOM/HTML-снимка. Поэтому точная структура реальной страницы в момент сбоя не была непосредственно захвачена.
+Скриншоты подтверждают симптом, но не содержат DOM/HTML-снимка. Поэтому точная структура реальной страницы в момент сбоя не была захвачена.
 
 #### Кто создаёт панели действий
 
 Кнопки copy/feedback/audio/share/menu — штатные элементы ChatGPT. Lumen не создаёт эти кнопки и не клонирует их напрямую.
 
-Lumen создаёт только собственный work-log host с маркером data-lumen-log и управляет видимостью некоторых нативных сообщений/панелей через data-lumen-hidden. Следовательно, Lumen может косвенно оставить нативную панель без тела сообщения, если скрыл тело, но не нашёл связанный toolbar.
+Lumen создаёт собственный work-log host с маркером **data-lumen-log** и управляет видимостью некоторых нативных сообщений через **data-lumen-hidden**. CSS WorkLog задаёт для этого атрибута **display:none!important**. Поэтому Lumen способен косвенно оставить нативную панель без тела сообщения, если скроет turn/message, но не найдёт соответствующую панель.
 
-#### Подтверждённая причина «ряд иконок без текста»
+#### Подтверждённые факты в исходниках и рабочая гипотеза
 
-В исходниках обнаружен конкретный путь:
+В проверенном исходном состоянии до экспериментальных изменений:
 
 1. WorkLog распознаёт подтверждённый Lumen tool call или MCP_RESULT.
-2. Для технических сообщений он скрывает блок/строку через data-lumen-hidden. В CSS work-log.js этот атрибут означает display:none!important.
-3. Для последующих tool-only сообщений WorkLog вызывает hideTurn(), который скрывает message.turn и просит ChatGPT adapter найти соседние нативные action bars.
-4. Прежняя реализация ChatGPTAdapter.adjacentActions() искала toolbar только среди следующих siblings внутри ближайшего boundary: data-turn-key, data-talvt-turn-state или legacy turn selector.
-5. Если ChatGPT монтирует action toolbar sibling-ом после всего turn wrapper, а не внутри него, поиск заканчивался до toolbar. Тело уже скрыто, toolbar остаётся видимым. Визуальный результат совпадает с первыми двумя скриншотами.
+2. Для технического результата WorkLog вызывает hideTurn().
+3. hideTurn() скрывает message.turn (либо только message element, если turn общий для нескольких сообщений) и добавляет в hide-set результат adapter.adjacentActions(message).
+4. ChatGPTAdapter.adjacentActions() находит ближайший turn boundary (data-turn-key, data-talvt-turn-state или legacy selector) и ищет соседние action rows только внутри этой границы. Поиск прекращается при встрече следующего message.
+5. Если на реальной странице ChatGPT toolbar расположен sibling-ом уже после всего turn boundary, текущий поиск его не найдёт. Тело будет скрыто, а toolbar останется видимым.
 
-Это не просто предположение о CSS: ограничение области поиска видно в исходном коде. Synthetic regression test создаёт именно такую структуру и проверяет, что прежняя реализация оставляла orphan toolbar.
+Пункты 1–4 — **SOURCE_LEVEL_FINDING**, подтверждены кодом. Пункт 5 — **рабочая гипотеза**, которая хорошо объясняет первый симптом, но расположение toolbar на реальной странице в момент сбоя не подтверждено DOM snapshot. Поэтому нельзя объявлять её установленной первопричиной.
 
-#### Дополнительная проблема при React remount
+#### Возможный вклад React remount и перемещения WorkLog host
 
-Во время React-style remount старый и новый DOM экземпляры одного сообщения могут кратковременно сосуществовать. Ранее WorkLog проходил по обоим экземплярам, даже если у них совпадали role + messageId. В результате один логический tool call мог несколько раз попасть в построение timeline/segments; hosts keyed по operation ID переиспользовался и мог перемещаться между якорями. Это правдоподобный источник «прыгающих» элементов и дублирующейся презентации.
+В исходниках также видны два механизма, которые стоит проверить при реальном DOM capture:
 
-Synthetic test с двумя одновременно подключёнными копиями одного текущего сообщения подтвердил этот сценарий на DOM harness. Это не доказывает, что именно он был причиной каждого движения на реальном сайте, но теперь он закрыт regression test.
+- WorkLog.info кэширует информацию по DOM element identity (WeakMap). При remount новый element анализируется как новый экземпляр; отдельной дедупликации всей ленты по role + messageId нет.
+- renderSegments() хранит host по operation/segment key и при изменении anchor вызывает segment.anchor.before(entry.host). Если React заменяет anchor или временно держит старый и новый DOM, Lumen-owned host может быть перемещён к новому anchor.
 
-#### Что исправлено в Lumen Link
+Это подтверждённые свойства реализации, но их причинная связь с «летающими» сообщениями и дублями на пользовательских скриншотах пока не доказана. Они остаются гипотезами для следующего этапа диагностики, а не установленными дефектами.
 
-Опубликованы два небольших адресных изменения:
+#### Синтетическая проверка и её ограничения
 
-- ChatGPTAdapter.adjacentActions() теперь ищет native action bars как внутри message turn, так и среди siblings после всего turn boundary. Внешний поиск применяется только к assistant messages: это важно, чтобы не скрыть toolbar видимого финального assistant ответа, когда MCP_RESULT находится в user части того же turn.
-- WorkLog перед построением timeline схлопывает кратковременно сосуществующие копии одного сообщения по паре role + messageId. Предпочитается более поздняя копия с видимым текстом или media; устаревшая копия и её action row скрываются. Если две копии находятся в одном turn scope, скрывается только stale message element, а не общий контейнер.
+Во время аудита временно добавлялись два DOM-теста, моделирующие:
+- tool-only turn с action toolbar за пределами turn boundary;
+- две одновременно подключённые DOM-копии одного message ID и последующий remount.
 
-Кодовые коммиты:
-- [a914e6f](https://github.com/INNVoices/Lumen-Link/commit/a914e6f1758ce8885e963dfabe952790d00ccc96) — поиск action toolbar за границей turn wrapper.
-- [24fce18](https://github.com/INNVoices/Lumen-Link/commit/24fce181fa3995b177e08c203cf56c10d68e6aa1) — дедупликация пересекающихся React copies в work log.
-- [068eb3c](https://github.com/INNVoices/Lumen-Link/commit/068eb3cae8229bfbbbc0d5099a05f07dfb7a86a2), [52b2247](https://github.com/INNVoices/Lumen-Link/commit/52b2247e674b314cc4128982f9aff851b91ec429), [5f2ac5b](https://github.com/INNVoices/Lumen-Link/commit/5f2ac5b6910b9c14b9cdbff1f6c722293d34e55f), [b6bd81c](https://github.com/INNVoices/Lumen-Link/commit/b6bd81ce1fe37ad61cc7fb202f6563037d739064) — защита общей панели действий при remount в одном turn, уточнение границ legacy/current DOM и выбор актуальной копии с учётом media.
-- [ca79ecb](https://github.com/INNVoices/Lumen-Link/commit/ca79ecb0f35fbe3c42240d84d5df5cadd71a0d2e) и [27a31eb](https://github.com/INNVoices/Lumen-Link/commit/27a31ebea93ec4c85552455e56ac6a31e0295b3a) — synthetic regression tests и уточнение remount fixture.
+Они выполнялись в npm run check на экспериментальном варианте кода; CI check прошёл. Однако тесты запускались **после** экспериментального изменения, а исходная реализация не прогонялась в A/B режиме на той же фикстуре. Поэтому это проверка поведения экспериментального варианта на искусственной разметке, а не доказательство, что baseline воспроизводит production-баг. Полный Windows acceptance на synthetic ChatGPT page также не является проверкой реальной DOM-разметки chatgpt.com.
 
-#### Synthetic сценарии
+По требованию владельца все временные runtime-изменения и два незапрошенных теста удалены. chatgpt.js, work-log.js и tests/browser-dom.test.mjs восстановлены byte-for-byte к состоянию main на 242768932d6b76461055639d96c31ca350e73fe7. Новые тесты не оставлены в репозитории. Текущий main не содержит runtime fix этого UI-багa.
 
-В tests/browser-dom.test.mjs добавлены проверки:
+#### Текущее заключение
 
-1. Tool-only assistant turn с native action bars, размещёнными siblings после data-turn-key boundary. Проверяется, что orphan bars скрыты.
-2. Два action toolbar контейнера у одного tool-only ответа — оба скрываются.
-3. Первый tool-call и финальный ответ с обычным текстом сохраняют прежнее поведение: их нативные действия не скрываются без необходимости.
-4. Action bars, пересозданные при React-style remount, снова распознаются и скрываются.
-5. Полная замена turn DOM не создаёт второй Lumen work-log host.
-6. Две одновременно подключённые копии одного current message ID: stale turn и его toolbar скрываются, актуальная копия остаётся canonical.
+- **Доказано скриншотами:** тела сообщений исчезают/перестраиваются; нативные панели действий остаются или дублируются; MCP-исполнение в это время продолжается.
+- **Доказано исходниками:** WorkLog скрывает технические сообщения через data-lumen-hidden; adjacentActions() ограничивает область поиска текущим turn boundary; work-log host может перемещаться при изменении anchor.
+- **Правдоподобная причина первого симптома:** toolbar находится за пределами turn boundary и не попадает в hide-set.
+- **Возможный вклад второго симптома:** React remount/временные дубли message DOM и повторное позиционирование work-log host.
+- **Не доказано:** что именно эти механизмы вызвали конкретные скриншоты; реальный DOM во время сбоя не снят.
+- **Не сделано:** runtime fix; реальная проверка на пользовательской странице; изменение MCP/Outbox/queue.
+- **Не оставлено:** экспериментальные runtime-изменения и новые тесты.
 
-Существующий тест «Grouped current turns fold their native action rows across remounts and keep prose actions usable» сохраняется как проверка регрессии.
+#### Следующий диагностический шаг
 
-#### Что доказано, а что пока нет
+При следующем проявлении на реальном chatgpt.com снять только DOM-структуру затронутой беседы (без cookies, токенов и секретов):
+1. message element, его role и message ID;
+2. ближайший turn boundary и message.turn;
+3. parent/nextSibling для тела сообщения и action toolbar;
+4. наличие старого и нового DOM элемента одного сообщения;
+5. последовательность mutation/remount и положение data-lumen-log.
 
-- **Доказано исходниками:** Lumen скрывает технические тела сообщений; старый поиск action bars не выходил за границу turn wrapper; action buttons создаёт ChatGPT.
-- **Воспроизведено синтетически:** orphan action bars при внешнем размещении; дублирующиеся DOM-копии с одинаковым messageId; восстановление после React-style remount.
-- **Исправлено в коде:** расширен поиск внешних action bars и добавлено схлопывание stale message copies в WorkLog.
-- **Не доказано на реальном сайте:** что каждый из трёх пользовательских скриншотов вызван только этими двумя сценариями. Нет реального DOM capture и прогона на пользовательской сессии; его нельзя подменять синтетикой.
-- **Остаётся гипотезой:** перемещение Lumen-owned work-log host через anchor.before() внутри React-managed message subtree может усиливать визуальное движение при remount. В этом аудите этот механизм не переписывался, потому что нет достаточного доказательства, что именно он вызывает наблюдаемый дефект.
-
-#### CI и результаты проверок
-
-- [GitHub Actions run 47898870139](https://github.com/INNVoices/Lumen-Link/actions/runs/47898870139) на commit b6bd81c: **npm run check — PASS**; **Windows acceptance / Playwright на synthetic ChatGPT page — PASS**.
-- Два новых целевых сценария находятся в tests/browser-dom.test.mjs и входят в npm run check. Они проверяют DOM-сценарии с внешним action toolbar, несколькими toolbar wrappers, remount и overlapping copies одного messageId.
-- Отдельный Windows Playwright acceptance проверяет полный UI/tool/queue/approval цикл расширения на синтетической странице; он прошёл на том же последнем commit. Это не реальная пользовательская беседа и не доказательство конкретной DOM-разметки chatgpt.com.
-- На промежуточном commit 5f2ac5b один acceptance run дал 47/50 из-за трёх queue/approval UI assertions; последующий полный run на b6bd81c прошёл. Поэтому промежуточный результат считаем нестабильным прогоном, а не подтверждённой регрессией текущего HEAD.
-
-#### Негативные границы / что не делали
-
-- Не меняли MCP execution, Operation Store, Outbox, delivery/retry и очереди.
-- Не меняли текст/контент сообщений ChatGPT и не удаляли нативные message nodes.
-- Не запускали реальный chatgpt.com с аккаунтом/куками и не управляли пользовательской вкладкой.
-- Не меняли автопрокрутку: это отдельное USER_APPROVED_BACKLOG из §1.1.
-- Не делали широкий DOM rewrite и не пытались «чинить React» извне.
-
-#### Следующая проверка
-
-После установки обновлённого расширения проверить на реальном ChatGPT:
-1. длинную цепочку из нескольких MCP tool calls и MCP_RESULT;
-2. переключение беседы/возврат в неё во время выполнения;
-3. быстрый React remount/пересоздание сообщения;
-4. наличие только одной work-log карточки на логическую цепочку и отсутствие рядов orphan toolbars;
-5. сохранение action bar у обычного финального ответа с текстом.
-
-Если реальный UI продолжит перемещать/дублировать панели, следующий шаг — снять DOM snapshot конкретной беседы (без cookie/token/секретов) и проверить расположение action toolbar относительно data-turn-key, а также момент, когда React заменяет message body.
+Только после этого выбирать минимальный фикс. Отдельный runtime fix требует явного решения владельца.
 
 ### 1.2 Постоянные инструкции/мини-правила для каждого проекта
 
@@ -606,7 +580,7 @@ Tools/Perf/README.md описывает:
 | Пункт | Статус | Следующее действие |
 |---|---|---|
 | Автопрокрутка ChatGPT, включая background tabs, без фокуса | USER_APPROVED_BACKLOG | Спроектировать и реализовать с критериями §1.1 |
-| Поломка DOM/UI: orphan action toolbars и дубли stale turns | FIXED_PENDING_REAL_SITE_VERIFICATION | Адресный фикс и synthetic tests опубликованы; проверить на реальной странице ChatGPT |
+| Поломка DOM/UI: исчезающие тела сообщений и orphan action toolbars | NEEDS_RUNTIME_VERIFICATION | Снять DOM snapshot при проявлении, подтвердить фактическую разметку и только затем согласовать минимальный runtime fix |
 | Project Instructions per project, реально model-visible | USER_APPROVED_BACKLOG | Спроектировать injection/storage/isolation; затем E2E |
 | Ускорение всего обменного контура | USER_APPROVED_DIRECTION | Измерить текущие узкие места, затем адресные изменения |
 | Upstream tool metadata cache | RECOMMENDED_NOT_APPROVED | Проверить SDK TTL/cache на Agent Bridge |
