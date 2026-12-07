@@ -512,6 +512,7 @@ time{font-size:12px;color:var(--l-fg-3);flex:none;font-variant-numeric:tabular-n
         const meta = element('div', '', instructionsBody, {class: 'project-meta'});
         const count = element('span', `${editor.value.length.toLocaleString('ru-RU')} / 8 000`, meta);
         const status = element('span', this.projectInstructionsError || (this.projectInstructionsStatus === 'saving' ? 'Сохранение…' : this.projectInstructionsStatus === 'error' ? 'Ошибка сохранения' : this.projectInstructionsDirty ? 'Не сохранено' : savedInstructions.trim() ? 'Сохранено' : 'Пока пусто'), meta, {role: 'status', 'aria-live': 'polite'});
+        const summaryMeta = instructions.querySelector('summary .caption');
         const actions = element('div', '', instructionsBody, {class: 'project-actions'});
         const save = this.button('Сохранить', async () => {
           if (!this.projectInstructionsDirty || this.projectInstructionsStatus === 'saving') return;
@@ -548,6 +549,7 @@ time{font-size:12px;color:var(--l-fg-3);flex:none;font-variant-numeric:tabular-n
           this.projectInstructionsDirty = editor.value !== savedInstructions;
           this.projectInstructionsStatus = this.projectInstructionsDirty ? 'dirty' : 'saved';
           this.projectInstructionsError = '';
+          if (summaryMeta) summaryMeta.textContent = this.projectInstructionsDirty ? 'Есть изменения' : savedInstructions.trim() ? 'Активны' : 'Не заданы';
           count.textContent = `${editor.value.length.toLocaleString('ru-RU')} / 8 000`;
           status.textContent = this.projectInstructionsDirty ? 'Не сохранено' : savedInstructions.trim() ? 'Сохранено' : 'Пока пусто';
           save.disabled = !this.projectInstructionsDirty;
