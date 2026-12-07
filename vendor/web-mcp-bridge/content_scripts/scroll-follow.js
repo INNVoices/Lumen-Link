@@ -35,7 +35,11 @@
   const pathKey = adapter => {
     try {
       const id = adapter?.conversationId?.();
-      if (id) return 'c_' + String(id);
+      if (id) {
+        const value = String(id);
+        if (value.startsWith('t_') || value.startsWith('c_')) return value;
+        return 'c_' + value;
+      }
     } catch { /* use route below */ }
     const match = location.pathname.match(/\/c\/([^/?#]+)/);
     return match ? 'c_' + decodeURIComponent(match[1]) : 'new';
@@ -185,7 +189,8 @@
     }
 
     migrateTemporary(nextKey) {
-      if (this.key !== 'new' || !nextKey.startsWith('c_')) return;
+      if (!['new'].includes(this.key) && !this.key.startsWith('t_')) return;
+      if (!nextKey.startsWith('c_')) return;
       try {
         const oldValue = sessionStorage.getItem(PREFIX + 'new');
         const newValue = sessionStorage.getItem(PREFIX + nextKey);
@@ -211,7 +216,7 @@
       if (this.following === null) this.following = this.readSaved(this.key, atBottom);
       if (this.following && container) this.scrollToBottom();
       else this.emit();
-      if (changedConversation && previousKey === 'new') {
+      if (changedConversation && (previousKey === 'new' || previousKey.startsWith('t_'))) {
         try { sessionStorage.removeItem(PREFIX + 'new'); } catch { /* storage can be disabled */ }
       }
     }
