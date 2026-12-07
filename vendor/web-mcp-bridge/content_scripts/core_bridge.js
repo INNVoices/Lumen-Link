@@ -858,7 +858,7 @@
     widget.update({ projectContextBusy: true });
     adapter.maskComposer?.(true);
     const conversationAtSend = currentConversation();
-    let leaseId = null, submitted = false;
+    let leaseId = null, submitted = false, submitAttempted = false, injectedMessage = '';
     (async () => {
       try {
         await send({ type: 'CONVERSATION_TASK', conversation: conversationAtSend, state: 'running', source: 'user' });
@@ -872,11 +872,18 @@
         state.projectInstructions = lease.projectInstructions ?? { text: '', updatedAt: null, hasInstructions: false };
         widget.update({ projectInstructions: state.projectInstructions });
         const message = composeUserMessage(userText, state.projectInstructions.text, full, remind);
+        injectedMessage = message;
         if (!await WMB.dom.setText(composer, message, { append: false })) throw new Error(WMB.t('cb.log.injectFail'));
         if (conversationAtSend !== currentConversation()) {
           await WMB.dom.setText(composer, userText, { append: false });
           throw new Error('Чат сменился во время подготовки сообщения. Исходный текст восстановлен.');
         }
+        const before = document.querySelectorAll('[data-message-author-role="user"],[data-accepted-prompt-id] [data-user-message-bubble]').length;
+        submitAttempted = true;
+        await adapter.submit();
+        const norm = value => String(value ?? '').replace(/\s+/g, ' ').trim();
+        const appeared = await WMB.waitFor(() => [...document.querySelectorAll('[data-message-author-role="user"],[data-accepted-prompt-id] [data-user-message-bubble]')].slice(before).some(m => norm(m.textContent).startsWith(norm(userText).slice(0, 200))), { timeout: 8000, interval: 200 });
+        if (!appeared) throw new Error('Отправка не подтверждена по переписке. Черновик не восстановлен автоматически, чтобы не создать дубликат.');
         if (full) {
           sessionStorage.setItem(INJECT_KEY, WMB.toolsSignature(state.tools));
           resetTurns();
@@ -886,12 +893,16 @@
         } else if (remind) {
           sessionStorage.setItem(TURNS_KEY, String(turns));
         }
-        await adapter.submit();
         submitted = true;
       } catch (error) {
         const currentComposer = adapter.getComposer();
-        if (currentComposer === composer && WMB.dom.getText(currentComposer) !== userText) await WMB.dom.setText(composer, userText, { append: false });
-        widget.log('err', 'Сообщение не отправлено: ' + (error?.message ?? String(error)));
+        if (!submitAttempted && currentComposer === composer && injectedMessage && WMB.dom.getText(currentComposer) === injectedMessage) await WMB.dom.setText(composer, userText, { append: false });
+        if (submitAttempted) {
+          await send({ type: 'QUEUE_PAUSE', conversation: conversationAtSend });
+          widget.log('err', 'Не удалось подтвердить исход отправки. Очередь приостановлена; проверьте переписку перед повтором. ' + (error?.message ?? String(error)));
+        } else {
+          widget.log('err', 'Сообщение не отправлено: ' + (error?.message ?? String(error)));
+        }
       } finally {
         await releaseProjectContext(conversationAtSend, leaseId);
         injecting = false;
