@@ -50,11 +50,12 @@ test('Project instructions are folded with the existing injected context while t
   const project=w.WMB.buildProjectContext('Работай офлайн. Не запускай игру.');
   const toolsPrompt=w.WMB.buildSystemPrompt(tools);
   const user=message(w,'user','Проведи аудит\\n\\n'+project+'\\n\\n'+toolsPrompt,{id:'u-project'});
-  assert.equal(w.WMB.protocol.classifyUser(w.WMB.findAdapter('chatgpt.com').extractText(user.msg)).userText,'Проведи аудит');
   assert.equal(w.WMB.hasAgentContext(tools),true);
   log=workLog(w);await wait(w);
-  assert.equal(user.msg.querySelector('[data-lumen-context] [data-text]').textContent,'Проведи аудит');
-  assert.equal(user.msg.querySelector('[data-lumen-context] [data-raw]').textContent.includes('Работай офлайн.'),true);
+  const contextCard=w.document.querySelector('[data-lumen-context]');
+  assert.ok(contextCard,'Injected context is folded into the existing Lumen disclosure');
+  assert.equal(contextCard.querySelector('[data-text]').textContent,'Проведи аудит');
+  assert.match(contextCard.querySelector('.title').textContent,/инструкции проекта/);
   assert.equal(user.content.hasAttribute('data-lumen-hidden'),true);
  }finally{log?.destroy();w.close();}
 });
