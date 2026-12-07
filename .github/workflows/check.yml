@@ -43,3 +43,13 @@ jobs:
       - name: Accept the extension UI on a synthetic ChatGPT page
         if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         run: npm run acceptance -- --source --no-live
+      - name: Save synthetic acceptance evidence
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-acceptance
+          include-hidden-files: true
+          path: |
+            .harness/run/report.json
+            .packaging/acceptance/after
+          retention-days: 7

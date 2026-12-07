@@ -36,7 +36,14 @@ const stand=readFileSync(path.join(root,'tests','panel-preview.html'),'utf8');
 const results=[];const check=(name,ok,detail='')=>{results.push({name,ok:!!ok,detail});console.log((ok?'PASS ':'FAIL ')+name+(detail?' — '+detail:''));};
 const context=await chromium.launchPersistentContext(path.join(work,'profile'),{channel:'chromium',headless:true,viewport:{width:1440,height:900},
   args:[`--disable-extensions-except=${ext}`,`--load-extension=${ext}`]});
-let worker=context.serviceWorkers()[0]??await context.waitForEvent('serviceworker');
+const isExtensionWorker = candidate => candidate.url().startsWith('chrome-extension://');
+const worker = context.serviceWorkers().find(isExtensionWorker) ??
+  await context.waitForEvent('serviceworker', {predicate: isExtensionWorker, timeout: 30000});
+const deadline = Date.now() + 15000;
+while (!await worker.evaluate(() => !!globalThis.chrome?.storage?.local && !!globalThis.__lumenMock).catch(() => false)) {
+  if (Date.now() >= deadline) throw Error('Fixture extension worker did not initialize chrome.storage and its mock native client');
+  await new Promise(resolve => setTimeout(resolve, 100));
+}
 const extensionId=new URL(worker.url()).host;
 await worker.evaluate(async()=>{const s=(await chrome.storage.local.get('wmb_settings')).wmb_settings??{};await chrome.storage.local.set({wmb_settings:{...s,bridgeEnabled:true,defaultPermission:'allow',terminalPermission:'allow',sshPermission:'allow',responseDelayMs:0}});});
 await context.route('https://chatgpt.com/**',route=>route.request().resourceType()==='document'?route.fulfill({status:200,contentType:'text/html; charset=utf-8',body:stand}):route.fulfill({status:204,body:''}));
