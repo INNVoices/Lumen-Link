@@ -271,10 +271,10 @@ pre{margin:4px 0;padding:8px 10px;max-height:260px;overflow:auto;white-space:pre
         } else duplicates.push({ message, canonical: previous });
       }
       const hide = new Set();
+      const scopeOf = (item) => item.el.closest('[data-turn-key]') ?? item.el.closest('[data-talvt-turn-state]') ?? item.turn;
       for (const { message, canonical } of duplicates) {
-        const boundary = (item) => item.el.closest('[data-turn-key]') ?? item.el.closest('[data-talvt-turn-state]') ?? item.turn;
-        const sameBoundary = boundary(message) && boundary(message) === boundary(canonical);
-        if ((message.turn && message.turn === canonical.turn) || sameBoundary) hide.add(message.el);
+        const sameScope = scopeOf(message) && scopeOf(message) === scopeOf(canonical);
+        if ((message.turn && message.turn === canonical.turn) || sameScope) hide.add(message.el);
         else this.hideTurn(message, hide);
       }
       const lastAssistant = messages.findLast?.((m) => m.role === 'assistant') ?? [...messages].reverse().find((m) => m.role === 'assistant');
