@@ -12,8 +12,10 @@ test('project instructions are keyed by canonical workspace identity, not chat i
   const text='Сначала изучай исходники.\nНе запускай cook.';
   await store.setProjectInstructions('C:\\Repository\\L2UE5.8',text);
   const same=await store.getProjectInstructions('c:/repository/l2ue5.8/');
+  const repeatedSeparators=await store.getProjectInstructions('C://Repository//L2UE5.8//');
   assert.equal(same.text,text);
   assert.equal(same.hasInstructions,true);
+  assert.equal(repeatedSeparators.text,text);
   assert.equal((await store.getProjectInstructions('D:\\OtherProject')).text,'');
 });
 
