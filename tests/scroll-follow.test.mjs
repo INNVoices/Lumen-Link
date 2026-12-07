@@ -21,6 +21,7 @@ async function fixture(options={}) {
   const dom=new JSDOM('<!doctype html><html><body></body></html>',{url:'https://chatgpt.com/c/fixture',runScripts:'outside-only',pretendToBeVisual:true});
   const w=dom.window;
   const container=makeScroller(w,options);
+  if (typeof options.savedFollow === 'boolean') w.sessionStorage.setItem('lumen:scroll-follow:v1:c_fixture',options.savedFollow?'1':'0');
   const message=w.document.createElement('article');
   message.dataset.messageAuthorRole='assistant';
   message.textContent='ответ';
@@ -61,15 +62,14 @@ test('manual scroll-up pauses following; returning to the bottom resumes it',asy
 });
 
 test('saved follow preference is per tab, not shared between tabs',async()=>{
-  const first=await fixture({top:400});
-  const second=await fixture({top:800});
+  const first=await fixture({top:800,savedFollow:false});
+  const second=await fixture({top:400,savedFollow:true});
   try{
-    first.w.sessionStorage.setItem('lumen:scroll-follow:v1:c_fixture','0');
-    first.controller.reconcile();
     assert.equal(first.controller.following,false);
     assert.equal(second.controller.following,true);
+    assert.equal(second.container.scrollTop,800,'A saved follow preference reconciles a tab to the bottom');
     first.container.setMetrics(1600);first.controller.schedule();await wait(first.w);
-    assert.equal(first.container.scrollTop,400);
+    assert.equal(first.container.scrollTop,800);
     second.container.setMetrics(1600);second.controller.schedule();await wait(second.w);
     assert.equal(second.container.scrollTop,1200);
   }finally{first.controller.destroy();second.controller.destroy();first.dom.window.close();second.dom.window.close();}
