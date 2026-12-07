@@ -351,7 +351,7 @@ pre{margin:4px 0;padding:8px 10px;max-height:260px;overflow:auto;white-space:pre
           el('style', shadow, {}, `${css}:host{margin:6px 0 0;font-size:12.5px}`);
           const button = el('button', shadow, { type: 'button', class: 'head', 'aria-expanded': 'false' });
           const mark = el('span', button, { class: 'mark' }); mark.append(WMB.ui.icon('lumen', { size: 14 }));
-          el('span', button, { class: 'brand' }, 'Lumen Link'); el('span', button, { class: 'title' }, '· инструменты подключены'); svg('chevron', button, 14).classList.add('chev');
+          el('span', button, { class: 'brand' }, 'Lumen Link'); el('span', button, { class: 'title' }, '· контекст добавлен'); svg('chevron', button, 14).classList.add('chev');
           // Disclosure shows the technical context only; the request itself is not repeated.
           const raw = el('pre', shadow); raw.hidden = true;
           button.onclick = () => { const openNow = button.getAttribute('aria-expanded') !== 'true'; button.setAttribute('aria-expanded', String(openNow)); raw.hidden = !openNow; if (openNow) raw.textContent = clone.lumenRaw ?? ''; };
@@ -360,6 +360,12 @@ pre{margin:4px 0;padding:8px 10px;max-height:260px;overflow:auto;white-space:pre
         const text = clone.querySelector('[data-text]');
         const value = info.cls.userText || '';
         if (text.textContent !== value) text.textContent = value;
+        const rawValue = String(info.cls.raw ?? '');
+        const hasProject = rawValue.includes('[LUMEN_PROJECT_CONTEXT v=1]');
+        const hasTools = rawValue.includes('[GPT_AGENT_CONTEXT v=');
+        const title = clone.querySelector('.title');
+        const label = hasProject && hasTools ? '· инструкции проекта и инструменты' : hasProject ? '· инструкции проекта' : '· инструменты подключены';
+        if (title && title.textContent !== label) title.textContent = label;
         clone.lumenRaw = info.cls.raw;
         if (!content.hasAttribute('data-lumen-hidden')) content.setAttribute('data-lumen-hidden', '');
       }
