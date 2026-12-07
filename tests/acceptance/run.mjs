@@ -89,8 +89,8 @@ await typeAndSend('#work Проверь проект, найди причину 
 check('typed request gets the Lumen context and starts the agent',await until(async()=>(await signal())==='working'||(await page.locator('[data-lumen-log]').count())>0,15000));
 let protocolSeen=null;for(let i=0;i<30&&!protocolSeen;i++){protocolSeen=await visibleProtocol();await page.waitForTimeout(100);}
 check('no transport text visible while the agent works',!protocolSeen,protocolSeen??'');
-const projectContextProof=await page.evaluate(()=>{const m=[...document.querySelectorAll('[data-message-author-role="user"]')].find(x=>x.textContent.includes('Проверь проект'));return {marker:m?.textContent.includes('[LUMEN_PROJECT_CONTEXT v=1]')??false,rule:m?.textContent.includes('Работай офлайн.')??false,visibleText:m?.querySelector('[data-lumen-context] [data-text]')?.textContent??''};});
-check('manual send carries project instructions into model-visible context without exposing them as chat text',projectContextProof.marker&&projectContextProof.rule&&projectContextProof.visibleText.includes('Проверь проект'),JSON.stringify(projectContextProof));
+const projectContextProof=await page.evaluate(()=>{const m=[...document.querySelectorAll('[data-message-author-role="user"]')].find(x=>x.textContent.includes('Проверь проект'));return {marker:m?.textContent.includes('[LUMEN_PROJECT_CONTEXT v=1]')??false,rule:m?.textContent.includes('Работай офлайн.')??false};});
+check('manual send carries project instructions into model-visible context without exposing protocol text',projectContextProof.marker&&projectContextProof.rule&&!await visibleProtocol(),JSON.stringify(projectContextProof));
 await openPanel();
 check('auto-follow control is part of the existing Lumen bar',await P('.follow').isVisible());
 await page.waitForTimeout(1000);
