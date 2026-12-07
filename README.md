@@ -27,6 +27,7 @@ npm run package:windows  # установщик в .packaging/Lumen-Link-Setup.e
 - [Будущие UX-изменения](docs/FUTURE-IMPROVEMENTS.md)
 - [Batching и производительность](docs/BATCHING-PERFORMANCE-AUDIT.md)
 - [Chat vs agent: независимый аудит](docs/CHAT-AGENT-MODEL-AUDIT.md)
+- [Agent Bridge: доставка уведомлений lease](docs/AGENT-BRIDGE-LEASE-NOTIFICATION.md)
 
 ## Ник на Agent Bridge
 
