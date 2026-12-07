@@ -8,7 +8,7 @@
 
 | Репозиторий | Проверенная ветка/снимок | Область |
 |---|---|---|
-| INNVoices/Lumen-Link | main — 5f2ac5b6910b9c14b9cdbff1f6c722293d34e55f (код и тесты до этой документационной записи) | Расширение, Native Host, MCP server, process/job manager, operation store, outbox, ChatGPT adapter, tests и документы |
+| INNVoices/Lumen-Link | main — b6bd81ce1fe37ad61cc7fb202f6563037d739064 (код и тесты до этой документационной записи) | Расширение, Native Host, MCP server, process/job manager, operation store, outbox, ChatGPT adapter, tests и документы |
 | 4ipolino23/L2UE5.8 | main — 4fa57a09e7fa645f1142b731c011115a17fc008f | AGENTS/CLAUDE, Build-Team/L2Build MCP, UBT/Build scripts, cook/stage, TestQueue, Replay и Perf tools |
 
 Это GitHub-снимки, а не чтение локального Windows-профиля пользователя. Не проверены локальные upstreams.json, limits.json, policy.json, .local/agent-policy.json, реальные пути к UE/client и фактический список MCP-инструментов в работающей установке Lumen. Поэтому наличие кода/интерфейса в репозитории не приравнивается к доказанному подключению и разрешению в конкретной установке.
@@ -97,12 +97,12 @@ Synthetic test с двумя одновременно подключёнными
 Опубликованы два небольших адресных изменения:
 
 - ChatGPTAdapter.adjacentActions() теперь ищет native action bars как внутри message turn, так и среди siblings после всего turn boundary. Внешний поиск применяется только к assistant messages: это важно, чтобы не скрыть toolbar видимого финального assistant ответа, когда MCP_RESULT находится в user части того же turn.
-- WorkLog перед построением timeline схлопывает кратковременно сосуществующие копии одного сообщения по паре role + messageId. Предпочитается более позднее непустое тело; устаревшая копия и её action row скрываются. Если две копии находятся в одном и том же turn wrapper, скрывается только stale message element, а не общий контейнер.
+- WorkLog перед построением timeline схлопывает кратковременно сосуществующие копии одного сообщения по паре role + messageId. Предпочитается более поздняя копия с видимым текстом или media; устаревшая копия и её action row скрываются. Если две копии находятся в одном turn scope, скрывается только stale message element, а не общий контейнер.
 
 Кодовые коммиты:
 - [a914e6f](https://github.com/INNVoices/Lumen-Link/commit/a914e6f1758ce8885e963dfabe952790d00ccc96) — поиск action toolbar за границей turn wrapper.
 - [24fce18](https://github.com/INNVoices/Lumen-Link/commit/24fce181fa3995b177e08c203cf56c10d68e6aa1) — дедупликация пересекающихся React copies в work log.
-- [068eb3c](https://github.com/INNVoices/Lumen-Link/commit/068eb3cae8229bfbbbc0d5099a05f07dfb7a86a2), [52b2247](https://github.com/INNVoices/Lumen-Link/commit/52b2247e674b314cc4128982f9aff851b91ec429), [5f2ac5b](https://github.com/INNVoices/Lumen-Link/commit/5f2ac5b6910b9c14b9cdbff1f6c722293d34e55f) — защита общей панели действий при remount в одном turn и уточнение границ legacy/current DOM.
+- [068eb3c](https://github.com/INNVoices/Lumen-Link/commit/068eb3cae8229bfbbbc0d5099a05f07dfb7a86a2), [52b2247](https://github.com/INNVoices/Lumen-Link/commit/52b2247e674b314cc4128982f9aff851b91ec429), [5f2ac5b](https://github.com/INNVoices/Lumen-Link/commit/5f2ac5b6910b9c14b9cdbff1f6c722293d34e55f), [b6bd81c](https://github.com/INNVoices/Lumen-Link/commit/b6bd81ce1fe37ad61cc7fb202f6563037d739064) — защита общей панели действий при remount в одном turn, уточнение границ legacy/current DOM и выбор актуальной копии с учётом media.
 - [ca79ecb](https://github.com/INNVoices/Lumen-Link/commit/ca79ecb0f35fbe3c42240d84d5df5cadd71a0d2e) и [27a31eb](https://github.com/INNVoices/Lumen-Link/commit/27a31ebea93ec4c85552455e56ac6a31e0295b3a) — synthetic regression tests и уточнение remount fixture.
 
 #### Synthetic сценарии
@@ -125,6 +125,13 @@ Synthetic test с двумя одновременно подключёнными
 - **Исправлено в коде:** расширен поиск внешних action bars и добавлено схлопывание stale message copies в WorkLog.
 - **Не доказано на реальном сайте:** что каждый из трёх пользовательских скриншотов вызван только этими двумя сценариями. Нет реального DOM capture и прогона на пользовательской сессии; его нельзя подменять синтетикой.
 - **Остаётся гипотезой:** перемещение Lumen-owned work-log host через anchor.before() внутри React-managed message subtree может усиливать визуальное движение при remount. В этом аудите этот механизм не переписывался, потому что нет достаточного доказательства, что именно он вызывает наблюдаемый дефект.
+
+#### CI и результаты проверок
+
+- [GitHub Actions run 47898870139](https://github.com/INNVoices/Lumen-Link/actions/runs/47898870139) на commit b6bd81c: **npm run check — PASS**; **Windows acceptance / Playwright на synthetic ChatGPT page — PASS**.
+- Два новых целевых сценария находятся в tests/browser-dom.test.mjs и входят в npm run check. Они проверяют DOM-сценарии с внешним action toolbar, несколькими toolbar wrappers, remount и overlapping copies одного messageId.
+- Отдельный Windows Playwright acceptance проверяет полный UI/tool/queue/approval цикл расширения на синтетической странице; он прошёл на том же последнем commit. Это не реальная пользовательская беседа и не доказательство конкретной DOM-разметки chatgpt.com.
+- На промежуточном commit 5f2ac5b один acceptance run дал 47/50 из-за трёх queue/approval UI assertions; последующий полный run на b6bd81c прошёл. Поэтому промежуточный результат считаем нестабильным прогоном, а не подтверждённой регрессией текущего HEAD.
 
 #### Негативные границы / что не делали
 
