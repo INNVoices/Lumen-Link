@@ -17,6 +17,8 @@ npm run check            # typecheck, сборка, все модульные и
 npm run package:windows  # установщик в .packaging/Lumen-Link-Setup.exe
 ```
 
+**Полная сборка для Windows:** запустите `Build-Release.bat` из чистого checkout. Он устанавливает зависимости, выполняет проверки и E2E, собирает installer с Native Host и отдельную свежую папку распакованного Chrome Extension. Результат и инструкции: [BUILD-RELEASE.md](docs/BUILD-RELEASE.md).
+
 Компактная строка монтируется над composer ChatGPT и получает данные от native transport.
 
 ## Текущие требования и технические решения
@@ -25,6 +27,7 @@ npm run package:windows  # установщик в .packaging/Lumen-Link-Setup.e
 
 Подробные материалы:
 - [Будущие UX-изменения](docs/FUTURE-IMPROVEMENTS.md)
+- [Полная Windows-сборка и установка Chrome Extension](docs/BUILD-RELEASE.md)
 - [Batching и производительность](docs/BATCHING-PERFORMANCE-AUDIT.md)
 - [Chat vs agent: независимый аудит](docs/CHAT-AGENT-MODEL-AUDIT.md)
 
