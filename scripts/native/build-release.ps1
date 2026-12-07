@@ -10,7 +10,7 @@ function Invoke-Checked {
 }
 
 if (-not $RepoRoot) { $RepoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..')) }
-$RepoRoot = [IO.Path]::GetFullPath($RepoRoot).TrimEnd([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar)
+$RepoRoot = [IO.Path]::GetFullPath($RepoRoot).TrimEnd([char[]]@([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar))
 Push-Location $RepoRoot
 try {
   $node = (Get-Command node.exe -ErrorAction Stop).Source
