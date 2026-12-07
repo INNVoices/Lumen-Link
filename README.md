@@ -19,6 +19,15 @@ npm run package:windows  # установщик в .packaging/Lumen-Link-Setup.e
 
 Компактная строка монтируется над composer ChatGPT и получает данные от native transport.
 
+## Текущие требования и технические решения
+
+Единая сводка утверждённых требований владельца, проверенных возможностей, batching-аудита и будущих направлений: [PRODUCT-ROADMAP-AND-TECHNICAL-DECISIONS.md](docs/PRODUCT-ROADMAP-AND-TECHNICAL-DECISIONS.md).
+
+Подробные материалы:
+- [Будущие UX-изменения](docs/FUTURE-IMPROVEMENTS.md)
+- [Batching и производительность](docs/BATCHING-PERFORMANCE-AUDIT.md)
+- [Chat vs agent: независимый аудит](docs/CHAT-AGENT-MODEL-AUDIT.md)
+
 ## Ник на Agent Bridge
 
 На мосту координации агент ChatGPT виден как **INNVoices-GPT**: при `register_agent` локальный компонент
