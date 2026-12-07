@@ -9,7 +9,7 @@
     "ninja": "ninja"
   },
   "allowGitCommit": false,
-  "commitAuthorName": "INNVoices-GPT",
+  "bridgeAgentName": "INNVoices-GPT",
   "allowUpstreamWrites": false,
   "maxCommandMs": 600000,
   "maxOutputBytes": 262144,

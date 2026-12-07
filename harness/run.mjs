@@ -296,6 +296,8 @@ await scenario('s7bridge', async () => {
   check('s7bridge: closing update_task clears the lease timer', !s.leases['MOCK-1'] && !s.alarms.some((a) => a.name === 'lumen-lease:MOCK-1'), JSON.stringify(s.alarms));
   const calls = readFileSync(BRIDGE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l).name);
   check('s7bridge: bridge saw exactly the intended calls once each', JSON.stringify(calls) === JSON.stringify(['next_tasks', 'register_agent', 'next_tasks', 'claim_task', 'renew_task', 'update_task']), calls.join(','));
+  const registration = readFileSync(BRIDGE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).find((entry) => entry.name === 'register_agent')?.args ?? {};
+  check('s7bridge: agent is registered on the bridge as INNVoices-GPT whatever the model sent', registration.agent_id === 'INNVoices-GPT' && registration.display_name === 'INNVoices-GPT', JSON.stringify(registration));
   await page.close();
 });
 

@@ -75,8 +75,7 @@ async function main(): Promise<void> {
   const workspace = config.workspaceRoot
     ? await WorkspaceService.create(config.workspaceRoot, {
         readMaxBytes: config.readMaxBytes, searchMaxFiles: config.searchMaxFiles,
-        maxSearchBytes: config.maxSearchBytes, maxOutputBytes: config.maxOutputBytes,
-        commitAuthorName: config.commitAuthorName
+        maxSearchBytes: config.maxSearchBytes, maxOutputBytes: config.maxOutputBytes
       })
     : undefined;
   const changes = workspace && (config.profile === "chatgpt-business" || config.profile === "lumen-write")

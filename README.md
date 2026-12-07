@@ -19,12 +19,12 @@ npm run package:windows  # установщик в .packaging/Lumen-Link-Setup.e
 
 Компактная строка монтируется над composer ChatGPT и получает данные от native transport.
 
-## Подпись агента
+## Ник на Agent Bridge
 
-Агент в ChatGPT подписывается как **INNVoices-GPT**: это имя сообщается модели в служебном контексте
-(display_name и подпись отчётов) и записывается автором и коммитером коммитов, созданных через `git_commit`.
-E-mail берётся из Git config пользователя, сам Git config не меняется. Имя задаётся параметром
-`commitAuthorName` в `gpt-agent.config.json`.
+На мосту координации агент ChatGPT виден как **INNVoices-GPT**: при `register_agent` локальный компонент
+сам подставляет это имя в `agent_id` и `display_name`, что бы ни передала модель. Модель знает этот ник
+из служебного контекста. Коммиты и Git config не затрагиваются. Имя задаётся параметром
+`bridgeAgentName` в `gpt-agent.config.json`.
 
 ## Сквозная проверка (harness)
 

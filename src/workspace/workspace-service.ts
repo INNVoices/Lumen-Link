@@ -2,12 +2,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, rename, stat, writeFile, unlink } from "node:fs/promises";
 import path from "node:path";
 import { WorkspaceGuard, IGNORED_DIRECTORIES, isSensitivePath, normalizeRelativePath } from "../security/path-guard.js";
-import { minimalEnvironment, runProcess } from "../process/run-process.js";
-import { DEFAULT_COMMIT_AUTHOR } from "../config.js";
+import { runProcess } from "../process/run-process.js";
 
 export interface WorkspaceFile { path: string; size: number; modifiedAt: string; }
 export interface SearchMatch { path: string; line: number; snippet: string; }
-export interface WorkspaceServiceOptions { readMaxBytes: number; searchMaxFiles: number; maxSearchBytes: number; maxOutputBytes: number; commitAuthorName?: string; }
+export interface WorkspaceServiceOptions { readMaxBytes: number; searchMaxFiles: number; maxSearchBytes: number; maxOutputBytes: number; }
 function sha256(value: Buffer): string { return createHash("sha256").update(value).digest("hex"); }
 
 export class WorkspaceService {
@@ -236,11 +235,8 @@ export class WorkspaceService {
       cwd: this.guard.root, timeoutMs: 30_000, maxOutputBytes: this.options.maxOutputBytes
     });
     if (add.exitCode !== 0) throw new Error(add.stderr || "git add failed");
-    // The agent signs its own commits; the e-mail stays the one configured in Git.
-    const name = this.options.commitAuthorName ?? DEFAULT_COMMIT_AUTHOR;
     const commit = await runProcess("git", ["--literal-pathspecs", "commit", "--only", "-m", message, "--", ...paths], {
-      cwd: this.guard.root, timeoutMs: 60_000, maxOutputBytes: this.options.maxOutputBytes,
-      env: { ...minimalEnvironment(), GIT_AUTHOR_NAME: name, GIT_COMMITTER_NAME: name }
+      cwd: this.guard.root, timeoutMs: 60_000, maxOutputBytes: this.options.maxOutputBytes
     });
     if (commit.exitCode !== 0) throw new Error(commit.stderr || commit.stdout || "git commit failed");
     return commit.stdout;

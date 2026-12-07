@@ -65,19 +65,3 @@ test("Review diff works in a repository before its first commit",async()=>{
   const diff=await ws.gitDiff();assert.match(diff.diff,/first code/);assert.deepEqual(diff.files,["new.txt"]);
  }finally{await rm(root,{recursive:true,force:true});}
 });
-
-test("Agent commits are signed INNVoices-GPT by default, keep the Git e-mail, and the name is configurable",async()=>{
- const root=await mkdtemp(path.join(os.tmpdir(),"gpt-agent-author-"));
- try{
-  git(root,"init");setup(root);
-  await writeFile(path.join(root,"a.txt"),"a\n");
-  const ws=await WorkspaceService.create(root,{readMaxBytes:1e6,searchMaxFiles:100,maxSearchBytes:1e6,maxOutputBytes:262144});
-  await ws.gitCommit("default signature",["a.txt"]);
-  assert.equal(git(root,"log","-1","--format=%an|%ae|%cn|%ce"),"INNVoices-GPT|fixture@example.invalid|INNVoices-GPT|fixture@example.invalid");
-  await writeFile(path.join(root,"b.txt"),"b\n");
-  const named=await WorkspaceService.create(root,{readMaxBytes:1e6,searchMaxFiles:100,maxSearchBytes:1e6,maxOutputBytes:262144,commitAuthorName:"Other-Agent"});
-  await named.gitCommit("configured signature",["b.txt"]);
-  assert.equal(git(root,"log","-1","--format=%an|%cn"),"Other-Agent|Other-Agent");
-  assert.equal(git(root,"config","user.name"),"GPT-Agent Fixture","Git config is never rewritten");
- }finally{await rm(root,{recursive:true,force:true});}
-});

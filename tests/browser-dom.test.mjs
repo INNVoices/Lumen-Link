@@ -20,7 +20,7 @@ test('Chat DOM: user request readable, context and results folded, call shown as
  const dom=await fixture();const {window:w}=dom;let log;
  try{
   const api=w.WMB,prompt=api.buildSystemPrompt(tools);
-  assert.match(prompt,/Локальные инструменты/);assert.match(prompt,/Твоя подпись — INNVoices-GPT./,'The agent signs as INNVoices-GPT');assert.ok(!prompt.includes('<server>'));assert.ok(!prompt.includes('reply ONLY'));
+  assert.match(prompt,/Локальные инструменты/);assert.match(prompt,/На Agent Bridge ты — INNVoices-GPT/,'The agent knows its bridge name');assert.ok(!prompt.includes('<server>'));assert.ok(!prompt.includes('reply ONLY'));
   w.document.querySelector('textarea').value=prompt;assert.equal(api.hasAgentContext(tools),false,'Composer must not pretend instructions were sent');
   const user=message(w,'user','Проверь код\n\n'+prompt,{id:'u1'});
   const assistant=message(w,'assistant','```json\n'+callJson('workspace_info')+'\n```',{id:'a1',code:true});

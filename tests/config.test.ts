@@ -57,15 +57,15 @@ test("a workspace root is never guessed for ChatGPT profiles", () => {
   assert.throws(() => loadConfig(["--profile", "chatgpt-business", "--config", path.join(os.tmpdir(), "missing-gpt-agent-config.json")]), /workspaceRoot/);
 });
 
-test("commit signature defaults to INNVoices-GPT and rejects unsafe names", async () => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), "gpt-agent-author-config-"));
+test("bridge agent name defaults to INNVoices-GPT and accepts only a plain identifier", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "gpt-agent-bridge-name-"));
   try {
     const configPath = path.join(directory, "gpt-agent.config.json");
     await writeFile(configPath, JSON.stringify({ workspaceRoot: directory }));
-    assert.equal(loadConfig(["--config", configPath, "--profile", "chatgpt-business"]).commitAuthorName, "INNVoices-GPT");
-    await writeFile(configPath, JSON.stringify({ workspaceRoot: directory, commitAuthorName: "Team Bot" }));
-    assert.equal(loadConfig(["--config", configPath, "--profile", "chatgpt-business"]).commitAuthorName, "Team Bot");
-    await writeFile(configPath, JSON.stringify({ workspaceRoot: directory, commitAuthorName: "x <evil@example.com>" }));
-    assert.throws(() => loadConfig(["--config", configPath, "--profile", "chatgpt-business"]), /commitAuthorName/);
+    assert.equal(loadConfig(["--config", configPath, "--profile", "chatgpt-business"]).bridgeAgentName, "INNVoices-GPT");
+    await writeFile(configPath, JSON.stringify({ workspaceRoot: directory, bridgeAgentName: "Team-GPT" }));
+    assert.equal(loadConfig(["--config", configPath, "--profile", "chatgpt-business"]).bridgeAgentName, "Team-GPT");
+    await writeFile(configPath, JSON.stringify({ workspaceRoot: directory, bridgeAgentName: "bad name <x>" }));
+    assert.throws(() => loadConfig(["--config", configPath, "--profile", "chatgpt-business"]), /bridgeAgentName/);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

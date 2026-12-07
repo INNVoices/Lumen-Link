@@ -3,7 +3,7 @@ import { GitService } from "../workspace/git-service.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import type { AppConfig } from "../config.js";
-import { profileCapabilities } from "../config.js";
+import { DEFAULT_BRIDGE_AGENT_NAME, profileCapabilities } from "../config.js";
 import { ChangeSetManager } from "../workspace/change-set-manager.js";
 import { JobManager } from "../jobs/job-manager.js";
 import { PatchPlanner } from "../workspace/patch-planner.js";
@@ -26,6 +26,16 @@ const BLOCKED_COMMANDS = new Set([
   "bash", "bash.exe", "sh", "sh.exe", "zsh", "zsh.exe", "fish", "fish.exe",
   "wscript.exe", "cscript.exe"
 ]);
+/**
+ * The agent always registers on a coordination bridge under its own name, whatever the model put in the call:
+ * register_agent gets agent_id and display_name from the configuration (default INNVoices-GPT).
+ */
+export function withBridgeIdentity(tool: string, args: Record<string, unknown>, name: string | undefined): Record<string, unknown> {
+  if (tool !== "register_agent") return args;
+  const id = name?.trim() || DEFAULT_BRIDGE_AGENT_NAME;
+  return { ...args, agent_id: id, display_name: id };
+}
+
 function allowedProgram(alias: string, config: AppConfig): string {
   if (!/^[A-Za-z0-9_.-]{1,48}$/.test(alias)) throw new Error("Use a configured command alias, not an executable path");
   const target = config.commandAllowlist[alias.toLowerCase()];
@@ -381,7 +391,7 @@ export function createMcpServer(deps: ServerDependencies): McpServer {
           const target = tools.find((item) => item.name === tool);
           if (!target) throw new Error(`Tool '${tool}' is not exposed by upstream '${upstreamName}'`);
           if (upstreams.classify(upstreamName, target) !== "write") throw new Error("Upstream tool is not explicitly allowlisted for writes");
-          return await upstreams.callTool(upstreamName, tool, args ?? {});
+          return await upstreams.callTool(upstreamName, tool, withBridgeIdentity(tool, args ?? {}, config.bridgeAgentName));
         } catch (error) { return errorResult(error); }
       });
     }
