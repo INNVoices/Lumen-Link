@@ -44,11 +44,13 @@ The core already has useful batching and concurrency primitives. It does not nee
 
 ### 1. Cache upstream tool metadata per live connection
 
-**Observed:** `McpUpstreamRegistry.callTool()` calls `client.listTools()` for every safety-checked upstream tool invocation, then finds the target and checks its annotations/allowlist before dispatching `client.callTool()`.
+**Observed:** `McpUpstreamRegistry.callTool()` calls `client.listTools()` for every safety-checked upstream tool invocation, then finds the target and checks its annotations/allowlist before dispatching `client.callTool()`. The registry itself does not retain a tool map.
 
-**Why it matters:** for stdio-over-SSH upstreams this can add an avoidable request/response round trip before each actual tool call. It also repeats parsing and lookup work.
+**SDK nuance:** the locked dependency is `@modelcontextprotocol/client@2.4.0`. That SDK can cache list results when the negotiated MCP era/server response provides a positive `ttlMs`; the default TTL for responses without a hint is zero. Therefore the source definitely repeats the `listTools()` API call, but an actual wire round trip depends on the upstream protocol version and cache hints. Measure the Agent Bridge path before claiming every invocation pays an extra network RTT.
 
-**Recommendation:** retain the current tool list (or a name-to-tool map) on the connection after initialization. Refresh it on reconnect and MCP `notifications/tools/list_changed`; if the SDK does not expose a suitable notification hook, use a bounded explicit refresh strategy. Continue checking that the requested tool exists and is classified as read/write before every call, using the cached current metadata.
+**Why it matters:** where the SDK cache is stale or disabled, especially for legacy-era servers without cache hints, this adds an avoidable request/response before the actual tool call. It also repeats local lookup/classification work.
+
+**Recommendation:** first confirm whether the connected server's `tools/list` responses carry a positive `ttlMs` and whether the SDK cache is being hit. If not, add a connection-scoped metadata cache or configure the SDK response cache with a conservative TTL. Refresh on reconnect and MCP `notifications/tools/list_changed` (or a bounded explicit refresh if notifications are unavailable). Continue checking that the requested tool exists and is classified as read/write before every call, using the cached current metadata.
 
 **Caution:** do not cache authorization decisions independently of the current configured allowlists. Do not remove the safety check. Measure actual round-trip savings for the Agent Bridge stdio/SSH path.
 
