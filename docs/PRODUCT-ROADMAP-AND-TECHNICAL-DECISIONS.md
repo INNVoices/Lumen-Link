@@ -580,7 +580,7 @@ Tools/Perf/README.md описывает:
 | Пункт | Статус | Следующее действие |
 |---|---|---|
 | Автопрокрутка ChatGPT, включая background tabs, без фокуса | USER_APPROVED_BACKLOG | Спроектировать и реализовать с критериями §1.1 |
-| Поломка DOM/UI: исчезающие тела сообщений, прекращение отображения новых сообщений и orphan action toolbars | NEEDS_RUNTIME_VERIFICATION | Снять DOM snapshot при проявлении, подтвердить фактическую разметку и только затем согласовать минимальный runtime fix |
+| Поломка DOM/UI: исчезающие тела сообщений, прекращение отображения новых сообщений и orphan action toolbars | USER_PROVIDED_EVIDENCE + NEEDS_RUNTIME_VERIFICATION | Воспроизвести в harness с baseline A/B и DOM churn/remount; при следующем проявлении снять безопасный DOM snapshot; провести регрессионные тесты и только затем согласовать минимальный runtime fix |
 | Project Instructions per project, реально model-visible | USER_APPROVED_BACKLOG | Спроектировать injection/storage/isolation; затем E2E |
 | Ускорение всего обменного контура | USER_APPROVED_DIRECTION | Измерить текущие узкие места, затем адресные изменения |
 | Upstream tool metadata cache | RECOMMENDED_NOT_APPROVED | Проверить SDK TTL/cache на Agent Bridge |
