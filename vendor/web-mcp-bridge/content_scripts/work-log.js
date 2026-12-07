@@ -263,9 +263,9 @@ pre{margin:4px 0;padding:8px 10px;max-height:260px;overflow:auto;white-space:pre
           continue;
         }
         const previous = messages[index];
-        const previousText = this.adapter.extractText(previous.el).trim();
-        const currentText = this.adapter.extractText(message.el).trim();
-        if (currentText || !previousText) {
+        const hasContent = (item) => Boolean(this.adapter.extractText(item.el).trim()) ||
+          Boolean(item.el.querySelector('img, video, audio, canvas, iframe'));
+        if (hasContent(message) || !hasContent(previous)) {
           duplicates.push({ message: previous, canonical: message });
           messages[index] = message;
         } else duplicates.push({ message, canonical: previous });
