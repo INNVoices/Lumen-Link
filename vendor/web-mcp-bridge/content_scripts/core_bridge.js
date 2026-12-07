@@ -32,9 +32,10 @@
   const slugKey = (value) => String(value ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
   const guarded = (promise, ms, message) => Promise.race([promise, WMB.sleep(ms).then(() => { throw Object.assign(new Error(message), { waitTimeout: true }); })]);
 
-  const state = { servers: [], tools: [], toolsSig: null, settings: { autoSend: true, maxResultChars: 12000 }, forceFull: false };
+  const state = { servers: [], tools: [], toolsSig: null, settings: { autoSend: true, maxResultChars: 12000 }, forceFull: false, projectRoot: null, projectInstructions: { text: '', updatedAt: null, hasInstructions: false } };
   let queue = Promise.resolve();
   let lastRefreshError = '';
+  let scrollFollow = null;
 
   // Best-effort: un Web Lock abierto reduce que el navegador «congele» la pestaña en segundo plano.
   try { navigator.locks?.request('wmb-alive', () => new Promise(() => {})).catch(() => {}); } catch { /* noop */ }
@@ -101,6 +102,16 @@
       await send({ type: 'UPDATE_SETTINGS', settings: { theme: value } });
       await refresh();
     },
+    onToggleFollow: () => scrollFollow?.toggle(),
+    onSaveProjectInstructions: async (text) => {
+      const response = await send({ type: 'PROJECT_INSTRUCTIONS_SET', text });
+      if (response?.ok) {
+        state.projectRoot = response.workspaceRoot ?? state.projectRoot;
+        state.projectInstructions = response.projectInstructions ?? { text: '', updatedAt: null, hasInstructions: false };
+        widget.update({ projectInstructions: state.projectInstructions });
+      }
+      return response ?? { ok: false, error: 'Не удалось сохранить инструкции проекта.' };
+    },
     /** Queue of this chat (QUEUE_* of the worker; the worker owns the state and sends CONVERSATION_CHANGED). */
     onQueue: async (type, payload = {}) => {
       const response = await send({ type, conversation: currentConversation(), ...payload });
@@ -128,6 +139,10 @@
       await refresh();
     },
   });
+
+  if (WMB.ScrollFollow) {
+    scrollFollow = new WMB.ScrollFollow(adapter, { onChange: scrollState => widget.update({ scrollFollow: scrollState }) });
+  }
 
   /** Queue and task state of this chat, from the worker's Conversation Context. */
   function showConversation(c) {
@@ -205,10 +220,11 @@
       }
     }
     tempUsed = false; tempSent = null;
-    state.tools = []; WMB.tools = WMB.catalog ? WMB.catalog.metaTools : [];
+    state.tools = []; state.projectRoot = null; state.projectInstructions = { text: '', updatedAt: null, hasInstructions: false }; WMB.tools = WMB.catalog ? WMB.catalog.metaTools : [];
     const bridge = widget.model.bridge ? { ...widget.model.bridge, workspaceRoot: null, activeJob: null } : null;
     widget.error = ''; widget.setActivity?.(null);
-    widget.update({ conversation: next, bridge, toolCount: 0, savedResults: null, pendingResults: 0, queue: [], queuePaused: false, pauseReason: null, task: null, sessions: [], operations: [], activeOperation: null });
+    widget.update({ conversation: next, bridge, toolCount: 0, savedResults: null, pendingResults: 0, queue: [], queuePaused: false, pauseReason: null, task: null, sessions: [], operations: [], activeOperation: null, projectInstructions: state.projectInstructions });
+    scrollFollow?.reconcile();
     showOperations();
     listedChat = null; state.toolsSig = null;
     void refresh().then(loadChatOperations).then(loadConversationState).then(pumpQueue).catch(() => {});
@@ -279,6 +295,9 @@
       epoch += 1; callSeq += 1; widget.cancelApprovals?.(); widget.setActivity?.(null);
     }
     state.settings = snapshot.settings;
+    state.projectRoot = snapshot.bridge?.workspaceRoot ?? null;
+    state.projectInstructions = snapshot.projectInstructions ?? { text: '', updatedAt: null, hasInstructions: false };
+    scrollFollow?.reconcile();
     WMB.i18n?.setLang(state.settings.language); // idioma elegido: también cambia lo que recibe la IA
     state.servers = snapshot.servers.filter((s) => s.enabled && s.url);
     WMB.catalog?.configure(state.settings);
@@ -295,6 +314,7 @@
       toolCount: state.tools.length,
       bridgeEnabled: state.settings.bridgeEnabled,
       bridge: snapshot.bridge ?? null,
+      projectInstructions: state.projectInstructions,
       pendingResults:snapshot.pendingResults??0,
       responseDelayMs: state.settings.responseDelayMs ?? 1500,
       settings: { terminalPermission: state.settings.terminalPermission ?? 'ask', sshPermission: state.settings.sshPermission ?? 'ask' },
@@ -780,7 +800,7 @@
   let queueing = false;
   function queueDraft(event) {
     const task = widget.model.task;
-    if (!state.settings.bridgeEnabled || !state.tools.length || task?.state !== 'running') return false;
+    if (!state.settings.bridgeEnabled || (!state.tools.length && !state.projectRoot) || task?.state !== 'running') return false;
     const composer = adapter.getComposer();
     const text = composer ? WMB.dom.getText(composer).trim() : '';
     if (!text) return false;
@@ -800,52 +820,86 @@
     return true;
   }
 
+  function composeUserMessage(userText, projectInstructions, full, remind) {
+    const toolContext = full ? WMB.buildSystemPrompt(state.tools) : remind ? WMB.reminderLine(state.tools) : '';
+    return [userText, WMB.buildProjectContext?.(projectInstructions) ?? '', toolContext].filter(value => String(value ?? '').trim()).join('\n\n');
+  }
+  async function releaseProjectContext(conversationId, leaseId) {
+    if (!leaseId) return;
+    const response = await send({ type: 'PROJECT_CONTEXT_END', conversation: conversationId, leaseId });
+    if (!response?.ok) widget.log('err', response?.error ?? 'Не удалось освободить блокировку контекста проекта; она снимется автоматически через 90 секунд.');
+  }
   function interceptSend(event) {
     if (!event.isTrusted || injecting) return;
     if (event.type === 'keydown' && queueDraft(event)) return;
-    adapter.markActivity();
-    noteTempSend(adapter.getComposer() ? WMB.dom.getText(adapter.getComposer()) : '');
-    void send({ type: 'CONVERSATION_TASK', state: 'running', source: 'user' });
-    widget.setActivity?.('Ожидаю ответ ChatGPT');
-    epoch += 1; // el usuario envía algo: se cancela cualquier vigilancia de entrega anterior
-    callSeq += 1; // v1.7.1: lo que esperaba en la cola ya es viejo
-    recentCalls.clear(); // mensaje nuevo del usuario: se reinicia el conteo de repeticiones // el usuario envía algo: la respuesta que llegue es NUEVA (no historial)
-    const { bridgeEnabled, autoInject, reminder, reinjectEvery } = state.settings;
-    if (!bridgeEnabled || !state.tools.length) return;
-
-    const present = hasInstructions();
-    const turns = Number(sessionStorage.getItem(TURNS_KEY) || 0) + 1;
-    const full = autoInject && (!present || state.forceFull || (reinjectEvery > 0 && turns >= reinjectEvery));
-    const remind = !full && present && reminder !== false;
-    if (!full && !remind) { sessionStorage.setItem(TURNS_KEY, String(turns)); return; }
-
     const composer = adapter.getComposer();
     const userText = composer ? WMB.dom.getText(composer).trim() : '';
     if (!userText) return;
+    adapter.markActivity();
+    noteTempSend(userText);
+    void send({ type: 'CONVERSATION_TASK', state: 'running', source: 'user' });
+    widget.setActivity?.('Ожидаю ответ ChatGPT');
+    epoch += 1;
+    callSeq += 1;
+    recentCalls.clear();
+    const { bridgeEnabled, autoInject, reminder, reinjectEvery } = state.settings;
+    const hasProject = Boolean(state.projectRoot || state.projectInstructions?.text?.trim());
+    if (!bridgeEnabled && !hasProject) return;
+
+    const present = state.tools.length > 0 && hasInstructions();
+    const turns = Number(sessionStorage.getItem(TURNS_KEY) || 0) + 1;
+    const full = Boolean(bridgeEnabled && state.tools.length && autoInject && (!present || state.forceFull || (reinjectEvery > 0 && turns >= reinjectEvery)));
+    const remind = Boolean(bridgeEnabled && state.tools.length && !full && present && reminder !== false);
+    if (!full && !remind && !hasProject) { sessionStorage.setItem(TURNS_KEY, String(turns)); return; }
 
     event.preventDefault();
     event.stopImmediatePropagation();
     injecting = true;
-    adapter.maskComposer?.(true); // the user already sees the request; the appended context is not displayed
+    adapter.maskComposer?.(true);
+    const conversationAtSend = currentConversation();
+    let leaseId = null, submitted = false;
     (async () => {
-      const message = full
-        ? `${userText}\n\n${WMB.buildSystemPrompt(state.tools)}`
-        : `${userText}\n\n${WMB.reminderLine(state.tools)}`;
-      if (await WMB.dom.setText(composer, message, { append: false })) {
+      try {
+        const lease = await send({ type: 'PROJECT_CONTEXT_BEGIN', conversation: conversationAtSend });
+        if (!lease?.ok) throw new Error(lease?.error ?? 'Не удалось проверить контекст выбранного проекта.');
+        leaseId = lease.leaseId ?? null;
+        if (conversationAtSend !== currentConversation()) throw new Error('Чат сменился до отправки. Повторите отправку в нужной беседе.');
+        const liveComposer = adapter.getComposer();
+        if (liveComposer !== composer || WMB.dom.getText(liveComposer).trim() !== userText) throw new Error('Черновик изменился во время подготовки сообщения. Текст оставлен в поле ввода.');
+        state.projectRoot = lease.workspaceRoot ?? null;
+        state.projectInstructions = lease.projectInstructions ?? { text: '', updatedAt: null, hasInstructions: false };
+        widget.update({ projectInstructions: state.projectInstructions });
+        const message = composeUserMessage(userText, state.projectInstructions.text, full, remind);
+        if (!await WMB.dom.setText(composer, message, { append: false })) throw new Error(WMB.t('cb.log.injectFail'));
+        if (conversationAtSend !== currentConversation()) {
+          await WMB.dom.setText(composer, userText, { append: false });
+          throw new Error('Чат сменился во время подготовки сообщения. Исходный текст восстановлен.');
+        }
         if (full) {
           sessionStorage.setItem(INJECT_KEY, WMB.toolsSignature(state.tools));
           resetTurns();
           state.forceFull = false;
           widget.update({ injection: 'ok' });
           widget.log('ok', WMB.t(present ? 'cb.log.renewed' : 'cb.log.autoAdded'));
-        } else {
+        } else if (remind) {
           sessionStorage.setItem(TURNS_KEY, String(turns));
         }
         await adapter.submit();
-      } else {
-        widget.log('err', WMB.t('cb.log.injectFail'));
+        submitted = true;
+      } catch (error) {
+        const currentComposer = adapter.getComposer();
+        if (currentComposer === composer && WMB.dom.getText(currentComposer) !== userText) await WMB.dom.setText(composer, userText, { append: false });
+        widget.log('err', 'Сообщение не отправлено: ' + (error?.message ?? String(error)));
+      } finally {
+        await releaseProjectContext(conversationAtSend, leaseId);
+        injecting = false;
+        adapter.maskComposer?.(false);
+        if (!submitted) {
+          await send({ type: 'CONVERSATION_TASK', conversation: conversationAtSend, state: 'idle' });
+          widget.setActivity?.(null);
+        }
       }
-    })().finally(() => { injecting = false; adapter.maskComposer?.(false); });
+    })();
   }
 
   window.addEventListener('keydown', (e) => {
@@ -866,7 +920,7 @@
    */
   let pumping = false;
   async function pumpQueue() {
-    if (pumping || injecting || !state.settings.bridgeEnabled) return;
+    if (pumping || injecting || (!state.settings.bridgeEnabled && !state.projectRoot)) return;
     const composer = adapter.getComposer();
     if (!composer || WMB.dom.getText(composer).trim() || adapter.isStreaming() || adapter.pendingReply) return;
     pumping = true;
@@ -882,15 +936,24 @@
   }
   async function sendQueued(item, current) {
     const userText = item.text;
-    const full = state.settings.autoInject && state.tools.length && (!hasInstructions() || state.forceFull);
-    const message = full ? `${userText}\n\n${WMB.buildSystemPrompt(state.tools)}` : userText;
+    const present = state.tools.length > 0 && hasInstructions();
+    const full = Boolean(state.settings.bridgeEnabled && state.settings.autoInject && state.tools.length && (!present || state.forceFull));
     const before = document.querySelectorAll('[data-message-author-role="user"],[data-accepted-prompt-id] [data-user-message-bubble]').length;
     injecting = true; epoch += 1; callSeq += 1; recentCalls.clear(); noteTempSend(userText);
-    let sent;
+    let sent, leaseId = null;
     try {
+      const lease = await send({ type: 'PROJECT_CONTEXT_BEGIN', conversation: current });
+      if (!lease?.ok) return { state: 'failed', error: lease?.error ?? 'Не удалось получить контекст проекта.' };
+      leaseId = lease.leaseId ?? null;
+      if (current !== currentConversation()) return { state: 'failed', error: 'Чат сменился до отправки сообщения из очереди.' };
+      state.projectRoot = lease.workspaceRoot ?? null;
+      state.projectInstructions = lease.projectInstructions ?? { text: '', updatedAt: null, hasInstructions: false };
+      widget.update({ projectInstructions: state.projectInstructions });
+      const message = composeUserMessage(userText, state.projectInstructions.text, full, false);
       adapter.markActivity();
       sent = await adapter.sendToolResult(message, { autoSend: true, isCurrent: () => currentConversation() === current });
-    } catch (error) { sent = { ok: false, error: error.message }; } finally { injecting = false; }
+    } catch (error) { sent = { ok: false, error: error.message }; }
+    finally { await releaseProjectContext(current, leaseId); injecting = false; }
     if (!sent?.ok) return { state: 'failed', error: sent?.error ?? null };
     if (full) { sessionStorage.setItem(INJECT_KEY, WMB.toolsSignature(state.tools)); resetTurns(); state.forceFull = false; }
     const norm = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
@@ -900,7 +963,7 @@
 
   // Cambios en los MCP activos (conexión, herramientas, permisos, ajustes…)
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg?.type === 'STATE_CHANGED') refresh();
+    if (msg?.type === 'STATE_CHANGED' || msg?.type === 'PROJECT_INSTRUCTIONS_CHANGED') refresh();
     if (msg?.type === 'OPERATION_CHANGED') { mirror(msg.op); if (msg.op?.conversation === currentConversation()) void pumpQueue(); }
     if (msg?.type === 'CONVERSATION_CHANGED' && msg.conversation?.id === currentConversation()) { showConversation(msg.conversation); void pumpQueue(); }
     if (msg?.type === 'SESSION_CHANGED' && msg.session?.conversation === currentConversation()) {
