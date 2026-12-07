@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -182,7 +182,7 @@ test("Business MCP performs read, preview, apply and a command job end to end", 
     ]});
     assert.deepEqual((combined.results as Array<{status:string}>).map(item=>item.status),["ok","error","error"]);
     const snapshot = await call("project_snapshot", {path:"nested"});
-    assert.equal(snapshot.root,directory);
+    assert.equal(snapshot.root,await realpath(directory),"root is reported in canonical form (8.3 temp names expand)");
     const moveFile = await call("workspace_read_file", { path: "nested/example/note.txt" });
     const move = await call("prepare_file_move", { source: "nested/example/note.txt", destination: "nested/example/moved.txt", expectedSha256: moveFile.sha256 });
     await call("apply_changes", { changeSetId: move.changeSetId });

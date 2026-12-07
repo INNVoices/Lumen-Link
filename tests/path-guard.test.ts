@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -10,7 +10,7 @@ test("workspace guard allows safe files and blocks traversal and sensitive paths
   try {
     await writeFile(path.join(directory, "readme.txt"), "safe");
     const guard = await WorkspaceGuard.create(directory);
-    assert.equal(await guard.resolveRead("readme.txt"), path.join(directory, "readme.txt"));
+    assert.equal(await guard.resolveRead("readme.txt"), path.join(await realpath(directory), "readme.txt"));
     await assert.rejects(() => guard.resolveRead("../outside.txt"), /traversal|Absolute/);
     await assert.rejects(() => guard.resolveWrite(".env"), /sensitive/i);
     await assert.rejects(() => guard.resolveRead(".ssh/id_ed25519"), /sensitive/i);
