@@ -46,6 +46,7 @@
         "content_scripts/tool_catalog.js",
         "content_scripts/agent-protocol.js",
         "content_scripts/lumen-ui.js",
+          "content_scripts/scroll-follow.js",
         "content_scripts/scroll-follow.js",
         "content_scripts/ui_widget.js",
         "content_scripts/adapters/base_adapter.js",
