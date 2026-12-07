@@ -10,7 +10,7 @@ function Invoke-Checked {
 }
 
 if (-not $RepoRoot) { $RepoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..')) }
-$RepoRoot = [IO.Path]::GetFullPath($RepoRoot)
+$RepoRoot = [IO.Path]::GetFullPath($RepoRoot).TrimEnd([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar)
 Push-Location $RepoRoot
 try {
   $node = (Get-Command node.exe -ErrorAction Stop).Source
@@ -52,6 +52,9 @@ try {
   }
   $installerHash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
   if ($installerHash -ne $build.installerSha256) { throw 'SHA-256 установщика не совпадает с build-result.json.' }
+  $nativeHash = (Get-FileHash -LiteralPath (Join-Path $RepoRoot '.packaging/GPT-Agent.NativeHost.exe') -Algorithm SHA256).Hash
+  $uninstallerHash = (Get-FileHash -LiteralPath (Join-Path $RepoRoot '.packaging/GPT-Agent.Uninstall.exe') -Algorithm SHA256).Hash
+  if ($nativeHash -ne $build.nativeHostSha256 -or $uninstallerHash -ne $build.uninstallerSha256) { throw 'SHA-256 Native Host или Uninstaller не совпадает с build-result.json.' }
   $buildInfo = Get-Content -LiteralPath $buildInfoFile -Raw | ConvertFrom-Json
   if ($buildInfo.sourceCommit -ne $sourceCommit -or $buildInfo.revision -ne $build.extensionRevision) { throw 'Маркер расширения не соответствует installer build-result.' }
 
