@@ -39,6 +39,6 @@ const revisionHash=createHash('sha256');
 function revisionWalk(dir){for(const name of readdirSync(dir).sort()){const file=path.join(dir,name);if(statSync(file).isDirectory())revisionWalk(file);else {revisionHash.update(path.relative(extension,file));revisionHash.update(readFileSync(file));}}}
 revisionWalk(extension);const revision=revisionHash.digest('hex');
 writeFileSync(path.join(extension,'build-info.json'),JSON.stringify({revision,sourceCommit,version:'1.13.0'}));
-writeFileSync(path.join(extension,'background/build-info.js'),`export const revision=${JSON.stringify(revision)};\\nexport const sourceCommit=${JSON.stringify(sourceCommit)};\\nexport const version='1.13.0';\\n`);
+writeFileSync(path.join(extension,'background/build-info.js'),`export const revision=${JSON.stringify(revision)};\nexport const sourceCommit=${JSON.stringify(sourceCommit)};\nexport const version='1.13.0';\n`);
 const hashes={};function walk(folder){for(const name of readdirSync(folder)){const file=path.join(folder,name);if(statSync(file).isDirectory())walk(file);else hashes[path.relative(stage,file).split(path.sep).join('/')]=createHash('sha256').update(readFileSync(file)).digest('hex');}}walk(stage);writeFileSync(path.join(stage,'checksums.json'),JSON.stringify(hashes));
 console.log(JSON.stringify({files:Object.keys(hashes).length,extension:identity.origin}));
